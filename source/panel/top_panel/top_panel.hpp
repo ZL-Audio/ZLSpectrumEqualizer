@@ -11,6 +11,9 @@
 
 #include "../../state/ui_state.hpp"
 
+#include "../../gui/attachment/button_attachment.hpp"
+#include "../../gui/attachment/component_updater.hpp"
+#include "../../gui/button/click_button/click_button.hpp"
 #include "logo_panel.hpp"
 #include "output_label.hpp"
 #include "analyzer_label.hpp"
@@ -25,6 +28,8 @@ namespace zlpanel {
         void paint(juce::Graphics& g) override;
 
         int getIdealHeight() const;
+
+        int getOutputLabelX() const;
 
         void resized() override;
 

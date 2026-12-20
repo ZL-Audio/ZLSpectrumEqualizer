@@ -12,7 +12,12 @@
 #include "../../../../state/ui_state.hpp"
 
 #include "../../../../PluginProcessor.hpp"
-#include "../../../../gui/gui.hpp"
+#include "../../../../gui/attachment/combobox_attachment.hpp"
+#include "../../../../gui/attachment/component_updater.hpp"
+#include "../../../../gui/attachment/slider_attachment.hpp"
+#include "../../../../gui/button/click_button/click_button.hpp"
+#include "../../../../gui/combobox/compact_combobox/compact_combobox.hpp"
+#include "../../../../gui/slider/compact_linear_slider/compact_linear_slider.hpp"
 #include "../../../helper/helper.hpp"
 #include "../../../helper/freq_note.hpp"
 #include "../../../multilingual/tooltip_helper.hpp"
@@ -30,6 +35,10 @@ namespace zlpanel {
         void resized() override;
 
         void repaintCallBackSlow();
+
+        void setMono(const bool mono) {
+            combobox_helper::setMono(lr_box_, mono_icon_, mono);
+        }
 
         void updateBand();
 
@@ -71,12 +80,15 @@ namespace zlpanel {
 
         zlgui::button::ClickButton solo_button_;
 
-        zlgui::button::ClickButton delete_button_;
+        zlgui::button::ClickButton close_button_;
 
         zlgui::combobox::CompactCombobox ftype_box_;
         std::unique_ptr<zlgui::attachment::ComboBoxAttachment<true>> ftype_attachment_;
+        std::atomic<float>* ftype_ptr_{nullptr};
+        int c_ftype_{-1};
 
         zlgui::combobox::CompactCombobox lr_box_;
+        juce::DrawableComponent mono_icon_;
         std::unique_ptr<zlgui::attachment::ComboBoxAttachment<true>> lr_attachment_;
 
         zlgui::slider::CompactLinearSlider<false, false, false> freq_slider_;

@@ -1,11 +1,11 @@
 // Copyright (C) 2026 - zsliu98
-// This file is part of ZLSpectrumEqualizer
+// This file is part of ZLEqualizer
 //
-// ZLSpectrumEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
+// ZLEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
 //
-// ZLSpectrumEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+// ZLEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 //
-// You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
+// You should have received a copy of the GNU Affero General Public License along with ZLEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #pragma once
 
@@ -14,8 +14,7 @@
 
 #include "ivantsov_coeff.hpp"
 #include "ivantsov_svf_coeff.hpp"
-#include "ivantsov_common.hpp"
-#include "../../helpers.hpp"
+#include "../../filter_types.hpp"
 #include "../../../vector/highway_import.hpp"
 
 namespace zldsp::filter {
@@ -40,68 +39,67 @@ namespace zldsp::filter {
 
         template <FilterType type>
         static GainTerms getGainTerms(const Vec gain_sqrt) {
-            Vec alpha_gain, beta_gain, multiplier;
             if constexpr (type == kPeak) {
-                alpha_gain = gain_sqrt * gain_sqrt;
-                beta_gain = broadcast(1.0) / alpha_gain;
-                multiplier = broadcast(1.0);
+                return {gain_sqrt * gain_sqrt, gain_sqrt, gain_sqrt};
             } else if constexpr (type == kLowShelf) {
-                alpha_gain = broadcast(1.0) / gain_sqrt;
-                beta_gain = gain_sqrt;
-                multiplier = gain_sqrt * gain_sqrt;
+                return {broadcast(1.0) / gain_sqrt, gain_sqrt, gain_sqrt * gain_sqrt};
             } else {
-                alpha_gain = gain_sqrt;
-                beta_gain = broadcast(1.0) / gain_sqrt;
-                if constexpr (type == kTiltShelf) {
-                    multiplier = beta_gain;
-                } else {
-                    multiplier = broadcast(1.0);
-                }
+                const auto inv = broadcast(1.0) / gain_sqrt;
+                return {gain_sqrt, inv, type == kTiltShelf ? inv : broadcast(1.0)};
             }
-            return {alpha_gain, beta_gain, multiplier};
         }
 
         template <FilterType type>
-        static std::array<Vec, 5> getCoefficients(const GainTerms& gain, const double* cache) {
-            constexpr auto kPi = ivantsov::kPi;
-            constexpr auto kPiSq = kPi * kPi;
-            const auto alpha = getCore<type == kPeak>(gain.alpha, cache);
-            const auto beta = getCore<type == kPeak>(gain.beta, cache);
-            const auto multiplier = gain.multiplier;
-            if constexpr (std::is_same_v<Coeff, IvantsovSVFCoeff>) {
-                const auto beta_sqrt = hn::Sqrt(beta.v);
-                return {multiplier * alpha.d * broadcast(0.5 / kPiSq), broadcast(2.0 * kPiSq) / beta.d,
-                        beta_sqrt * broadcast(1.0 / kPi), multiplier * alpha.v / (broadcast(kPi) * beta_sqrt),
-                        multiplier};
+        static std::array<Vec, 5> getPreparedCoefficients(const GainTerms& gain, const double* warp,
+                                                          const double* damping) {
+            const auto one = broadcast(1.0), two = broadcast(2.0);
+            const auto [num, den] = factors<type>(gain, warp, damping);
+            const auto den_dc = type == kPeak ? gain.beta : one;
+            const auto den_lead = den_dc + den.v + den.middle;
+            const auto leading = one + num.v + num.middle;
+            if constexpr (std::is_same_v<Coeff, IvantsovSVFCoeff> && type == kPeak) {
+                const auto root = hn::Sqrt(den_dc * den.v);
+                const auto inv = one / (den_lead * root), inv_root = den_lead * inv;
+                return {broadcast(0.5) * leading, (two * den_dc * root) * inv,
+                        den.v * inv_root, den_dc * num.v * inv_root, one};
+            } else if constexpr (std::is_same_v<Coeff, IvantsovSVFCoeff>) {
+                const auto root = hn::Sqrt(den.v);
+                const auto common_inv = one / (den_lead * root);
+                return {broadcast(0.5) * gain.multiplier * leading, (two * root) * common_inv, root,
+                        (gain.multiplier * num.v * den_lead) * common_inv, gain.multiplier};
             } else {
-                const auto inv_d = broadcast(1.0) / beta.d;
-                const auto scale = multiplier * inv_d;
-                return {(broadcast(2.0 * kPiSq) - broadcast(2.0) * beta.v) * inv_d,
-                        (broadcast(kPiSq) - beta.term + beta.v) * inv_d, alpha.d * scale,
-                        (broadcast(2.0 * kPiSq) - broadcast(2.0) * alpha.v) * scale,
-                        (broadcast(kPiSq) - alpha.term + alpha.v) * scale};
+                const auto inv = one / den_lead;
+                const auto scale = gain.multiplier * inv;
+                return {two * (den_dc - den.v) * inv, (den_dc + den.v - den.middle) * inv, leading * scale,
+                        two * (one - num.v) * scale, (one + num.v - num.middle) * scale};
             }
         }
 
     private:
-        struct Core {
-            Vec v, d, term;
-        };
+        struct Factor { Vec v, middle; };
 
         static auto broadcast(const double value) { return hn::Set(kTag, value); }
 
-        template <bool peak>
-        static Core getCore(const Vec gain, const double* cache) {
-            const auto kappa = broadcast(cache[0]) * gain + broadcast(peak ? cache[1] : ivantsov::kSigmaSq);
-            Vec v;
-            if constexpr (peak) {
-                v = hn::Sqrt(hn::Abs(broadcast(cache[2]) * gain + broadcast(cache[3])));
+        template <FilterType type>
+        static std::array<Factor, 2> factors(const GainTerms& gain, const double* warp, const double* damping) {
+            const auto l = broadcast(damping[0]), n = broadcast(damping[1]), two = broadcast(2.0);
+            if constexpr (type == kPeak) {
+                const auto y = broadcast(warp[0]), gy = gain.beta * y;
+                const auto vn = hn::Sqrt(hn::MulAdd(n, gain.alpha, broadcast(warp[1])));
+                const auto vd = hn::Sqrt(hn::MulAdd(gy, gy, n));
+                const auto mn = hn::Sqrt(hn::MulAdd(l, gain.alpha, two * (vn + y)));
+                const auto md = hn::Sqrt(hn::MulAdd(two * gain.beta, vd + gy, l));
+                return {Factor{vn, mn}, Factor{vd, md}};
             } else {
-                v = hn::Sqrt(hn::Abs(broadcast(cache[1]) * gain * gain + broadcast(cache[2]) * gain
-                    + broadcast(ivantsov::kSigmaSq * ivantsov::kSigmaSq)));
+                const auto r = broadcast(warp[0]), s = broadcast(warp[1]);
+                const auto shelf = [&](const Vec a) -> Factor {
+                    const auto y = hn::NegMulAdd(r, a, s);
+                    const auto v = hn::Sqrt(hn::MulAdd(n, a, y * y));
+                    const auto sum = hn::MulAdd(l, a, two * (v + y));
+                    return {v, hn::Sqrt(sum)};
+                };
+                return {shelf(gain.alpha), shelf(gain.beta)};
             }
-            const auto term = broadcast(ivantsov::kPi) * hn::Sqrt(hn::Abs(broadcast(2.0) * (v + kappa)));
-            return {v, broadcast(ivantsov::kPi * ivantsov::kPi) + term + v, term};
         }
     };
 }

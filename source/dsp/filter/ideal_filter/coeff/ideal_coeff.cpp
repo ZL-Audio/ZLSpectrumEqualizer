@@ -1,11 +1,11 @@
 // Copyright (C) 2026 - zsliu98
-// This file is part of ZLSpectrumEqualizer
+// This file is part of ZLEqualizer
 //
-// ZLSpectrumEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
+// ZLEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
 //
-// ZLSpectrumEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+// ZLEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 //
-// You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
+// You should have received a copy of the GNU Affero General Public License along with ZLEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ideal_coeff.hpp"
 #include <cmath>
@@ -20,12 +20,12 @@ namespace zldsp::filter {
 
     std::array<double, 3> IdealCoeff::get1HighPass(double w0) {
         w0 = w0 * ppi;
-        return {w0, 1.0, 0.0};;
+        return {w0, 1.0, 0.0};
     }
 
     std::array<double, 3> IdealCoeff::get1TiltShelf(double w0, const double g) {
         w0 = w0 * ppi;
-        const auto A = std::exp2(g * kDbToExp2Sqrt);;
+        const auto A = std::exp2(g * kDbToExp2Sqrt);
         return {A * w0, A, w0};
     }
 
@@ -36,13 +36,13 @@ namespace zldsp::filter {
 
     std::array<double, 3> IdealCoeff::get1LowShelf(double w0, const double g) {
         w0 = w0 * ppi;
-        const auto A = std::exp2(g * kDbToExp2Sqrt);;
+        const auto A = std::exp2(g * kDbToExp2Sqrt);
         return {w0 / A, 1.0, w0 * A};
     }
 
     std::array<double, 3> IdealCoeff::get1HighShelf(double w0, const double g) {
         w0 = w0 * ppi;
-        const auto A = std::exp2(g * kDbToExp2Sqrt);;
+        const auto A = std::exp2(g * kDbToExp2Sqrt);
         return {w0 * A, A * A, w0 * A};
     }
 
@@ -77,7 +77,7 @@ namespace zldsp::filter {
     std::array<double, 5> IdealCoeff::get2Peak(double w0, const double g, const double q) {
         w0 = w0 * ppi;
         const auto w02 = w0 * w0;
-        const auto A = std::exp2(g * kDbToExp2Sqrt);;
+        const auto A = std::exp2(g * kDbToExp2Sqrt);
         return {w0 / A / q, w02, 1, w0 * A / q, w02};
     }
 

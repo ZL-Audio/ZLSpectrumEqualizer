@@ -1,11 +1,11 @@
 // Copyright (C) 2026 - zsliu98
-// This file is part of ZLSpectrumEqualizer
+// This file is part of ZLEqualizer
 //
-// ZLSpectrumEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
+// ZLEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
 //
-// ZLSpectrumEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+// ZLEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 //
-// You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
+// You should have received a copy of the GNU Affero General Public License along with ZLEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #pragma once
 
@@ -102,7 +102,7 @@ namespace zldsp::filter {
                 const auto nr = hn::MulAdd(vb2, wr2, hn::MulAdd(vb1, wr, vb0));
                 const auto ni = hn::MulAdd(vb2, wi2, hn::Mul(vb1, wi));
 
-                const auto dr = hn::MulAdd(va2, wr2, hn::MulAdd(va1, wr, v_one)); // FIXED
+                const auto dr = hn::MulAdd(va2, wr2, hn::MulAdd(va1, wr, v_one));
                 const auto di = hn::MulAdd(va2, wi2, hn::Mul(va1, wi));
 
                 const auto den = hn::Add(hn::Mul(dr, dr), hn::Mul(di, di));

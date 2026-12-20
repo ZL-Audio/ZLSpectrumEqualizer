@@ -22,7 +22,7 @@ namespace zlpanel {
         tl.draw(g, bound);
     }
 
-    int CreditPanel::getIdeatlHeight() const {
-        return static_cast<int>(std::ceil(base_.gui.getFontSize() * 1.5f * 29.5));
+    int CreditPanel::getIdealHeight() const {
+        return static_cast<int>(std::ceil(base_.gui.getFontSize() * 1.5f * 47.f));
     }
 }

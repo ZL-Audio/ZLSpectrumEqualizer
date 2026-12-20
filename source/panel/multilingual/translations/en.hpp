@@ -41,8 +41,8 @@ namespace zlpanel::multilingual::en {
         "Adjusts the band relative threshold.",
         "Adjusts the total relative threshold.",
         "Adjusts the dynamic processing knee width.",
-        "Adjusts the dynamic processing attack time.",
-        "Adjusts the dynamic processing release time.",
+        "Adjusts the dynamic processing attack time. Roughly the time for gain to move from base to target.",
+        "Adjusts the dynamic processing release time. Roughly the time for gain to return from target to base.",
         // top controls
         "Toggles the UI settings panel.",
         "Toggles the preset browser.",

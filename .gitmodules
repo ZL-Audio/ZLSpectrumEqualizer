@@ -8,3 +8,6 @@
 [submodule "highway"]
 	path = highway
 	url = https://github.com/ZL-Audio/highway
+[submodule "gui"]
+	path = source/gui
+	url = https://github.com/ZL-Audio/ZLGUI

@@ -12,7 +12,6 @@
 #include "../../../state/ui_state.hpp"
 
 #include "../../../PluginProcessor.hpp"
-#include "../../../gui/gui.hpp"
 #include "../../helper/helper.hpp"
 #include "../../multilingual/tooltip_helper.hpp"
 
@@ -42,7 +41,7 @@ namespace zlpanel {
         PluginProcessor& p_ref_;
         zlgui::UIState& base_;
 
-        std::array<zlchore::thread::TriBuffer<juce::Path>, 5> paths_{};
+        std::array<TriBuffer<juce::Path>, 5> paths_{};
 
         std::array<bool, zlp::kBandNum> is_same_stereo_{};
 

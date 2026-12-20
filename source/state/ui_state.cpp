@@ -8,8 +8,17 @@
 // You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ui_state.hpp"
+#include "BinaryData.h"
 
 namespace zlgui {
+    UIState::UIState(juce::AudioProcessorValueTreeState& apvts) :
+        gui({kColourMaps.begin(), kColourMaps.end()}, zlstate::PColourMapIdx::kChoices),
+        state(apvts) {
+        loadFromAPVTS();
+        mono_icon = juce::Drawable::createFromImageData(BinaryData::mono_svg, BinaryData::mono_svgSize);
+        mono_icon->replaceColour(juce::Colours::black, gui.getTextColour());
+    }
+
     void UIState::loadFromAPVTS() {
         for (size_t i = 0; i < kColourNum; ++i) {
             const auto r = static_cast<juce::uint8>(std::round(loadPara(std::string(kColourNames[i]) + "_r")));
@@ -21,6 +30,8 @@ namespace zlgui {
         gui.setFontMode(static_cast<size_t>(std::round(loadPara(zlstate::PFontMode::kID))));
         gui.setFontScale(loadPara(zlstate::PFontScale::kID));
         gui.setStaticFontSize(loadPara(zlstate::PStaticFontSize::kID));
+        gui.setUIStyle(static_cast<UIStyle>(std::round(loadPara(zlstate::PUIStyle::kID))));
+        gui.setValueStyle(static_cast<ValueStyle>(std::round(loadPara(zlstate::PValueStyle::kID))));
         window_size_fix_ = loadPara(zlstate::PWindowSizeFix::kID) > .5f;
         gui.setSensitivity(loadPara(zlstate::PWheelSensitivity::kID), kMouseWheel);
         gui.setSensitivity(loadPara(zlstate::PWheelFineSensitivity::kID), kMouseWheelFine);
@@ -39,17 +50,19 @@ namespace zlgui {
         gui.setComboboxAlignment(static_cast<size_t>(std::round(loadPara(zlstate::PComboboxAlignment::kID))));
         single_eq_curve_thickness_.store(loadPara(zlstate::PSingleEQCurveThickness::kID));
         sum_eq_curve_thickness_.store(loadPara(zlstate::PSumEQCurveThickness::kID));
-        setCurveDBScales({loadPara(zlstate::PCurveDBScale0::kID),
-                         loadPara(zlstate::PCurveDBScale1::kID),
-                         loadPara(zlstate::PCurveDBScale2::kID)});
         gui.setTooltipLandID(static_cast<size_t>(std::round(loadPara(zlstate::PTooltipLang::kID))));
         gui.setCMap1Idx(static_cast<size_t>(std::round(loadPara(zlstate::PColourMap1Idx::kID))));
         gui.setCMap2Idx(static_cast<size_t>(std::round(loadPara(zlstate::PColourMap2Idx::kID))));
+        curve_db_scales_[0].store(loadPara(zlstate::PCurveDBScale0::kID));
+        curve_db_scales_[1].store(loadPara(zlstate::PCurveDBScale1::kID));
+        curve_db_scales_[2].store(loadPara(zlstate::PCurveDBScale2::kID));
+
         enter_solo_mouse_ = static_cast<MouseActionType>(std::round(loadPara(zlstate::PEnterSoloMouse::kID)));
         enter_solo_key_ = static_cast<KeyActionType>(std::round(loadPara(zlstate::PEnterSoloKey::kID)));
         exit_solo_mouse_ = static_cast<MouseActionType>(std::round(loadPara(zlstate::PExitSoloMouse::kID)));
         exit_solo_key_ = static_cast<KeyActionType>(std::round(loadPara(zlstate::PExitSoloKey::kID)));
-        right_click_menu_mouse_ = static_cast<MouseActionType>(std::round(loadPara(zlstate::PRightClickMenuMouse::kID)));
+        right_click_menu_mouse_ = static_cast<MouseActionType>(
+            std::round(loadPara(zlstate::PRightClickMenuMouse::kID)));
         right_click_menu_key_ = static_cast<KeyActionType>(std::round(loadPara(zlstate::PRightClickMenuKey::kID)));
         toggle_dynamic_mouse_ = static_cast<MouseActionType>(std::round(loadPara(zlstate::PToggleDynamicMouse::kID)));
         toggle_dynamic_key_ = static_cast<KeyActionType>(std::round(loadPara(zlstate::PToggleDynamicKey::kID)));
@@ -81,6 +94,8 @@ namespace zlgui {
         savePara(zlstate::PFontMode::kID, static_cast<float>(gui.getFontMode()));
         savePara(zlstate::PFontScale::kID, gui.getFontScale());
         savePara(zlstate::PStaticFontSize::kID, gui.getStaticFontSize());
+        savePara(zlstate::PUIStyle::kID, static_cast<float>(gui.getUIStyle()));
+        savePara(zlstate::PValueStyle::kID, static_cast<float>(gui.getValueStyle()));
         savePara(zlstate::PWindowSizeFix::kID, window_size_fix_);
         savePara(zlstate::PWheelSensitivity::kID, gui.getSensitivity(kMouseWheel));
         savePara(zlstate::PWheelFineSensitivity::kID, gui.getSensitivity(kMouseWheelFine));
@@ -89,22 +104,27 @@ namespace zlgui {
         savePara(zlstate::PDraggerSensitivity::kID, gui.getSensitivity(kMouseDragger));
         savePara(zlstate::PDraggerFineSensitivity::kID, gui.getSensitivity(kMouseDraggerFine));
         savePara(zlstate::PWheelComboboxSensitivity::kID, gui.getSensitivity(kMouseWheelCombobox));
-        savePara(zlstate::PWheelShiftReverse::kID, static_cast<float>(gui.getIsMouseWheelShiftReverse()));
+        savePara(zlstate::PWheelShiftReverse::kID,
+                 static_cast<float>(gui.getIsMouseWheelShiftReverse()));
         savePara(zlstate::PRotaryStyle::kID, static_cast<float>(gui.getRotaryStyleID()));
-        savePara(zlstate::PSliderDoubleClickFunc::kID, static_cast<float>(gui.getIsSliderDoubleClickOpenEditor()));
-        savePara(zlstate::PTargetRefreshSpeed::kID, static_cast<float>(refresh_rate_id_.load(std::memory_order::relaxed)));
+        savePara(zlstate::PSliderDoubleClickFunc::kID,
+                 static_cast<float>(gui.getIsSliderDoubleClickOpenEditor()));
+        savePara(zlstate::PTargetRefreshSpeed::kID,
+                 static_cast<float>(refresh_rate_id_.load(std::memory_order::relaxed)));
         savePara(zlstate::PFFTQuality::kID, static_cast<float>(fft_quality_.load(std::memory_order::relaxed)));
         savePara(zlstate::PFFTExtraTilt::kID, fft_extra_tilt_.load(std::memory_order::relaxed));
         savePara(zlstate::PFFTExtraSpeed::kID, fft_extra_speed_.load(std::memory_order::relaxed));
-        savePara(zlstate::PComboboxAlignment::kID, static_cast<float>(gui.getComboboxAlignment()));
+        savePara(zlstate::PComboboxAlignment::kID,
+                 static_cast<float>(gui.getComboboxAlignment()));
         savePara(zlstate::PSingleEQCurveThickness::kID, single_eq_curve_thickness_.load(std::memory_order::relaxed));
         savePara(zlstate::PSumEQCurveThickness::kID, sum_eq_curve_thickness_.load(std::memory_order::relaxed));
-        savePara(zlstate::PCurveDBScale0::kID, getCurveDBScale(0));
-        savePara(zlstate::PCurveDBScale1::kID, getCurveDBScale(1));
-        savePara(zlstate::PCurveDBScale2::kID, getCurveDBScale(2));
         savePara(zlstate::PTooltipLang::kID, static_cast<float>(gui.getTooltipLangID()));
         savePara(zlstate::PColourMap1Idx::kID, static_cast<float>(gui.getCMap1Idx()));
         savePara(zlstate::PColourMap2Idx::kID, static_cast<float>(gui.getCMap2Idx()));
+        savePara(zlstate::PCurveDBScale0::kID, curve_db_scales_[0].load(std::memory_order::relaxed));
+        savePara(zlstate::PCurveDBScale1::kID, curve_db_scales_[1].load(std::memory_order::relaxed));
+        savePara(zlstate::PCurveDBScale2::kID, curve_db_scales_[2].load(std::memory_order::relaxed));
+
         savePara(zlstate::PEnterSoloMouse::kID, static_cast<float>(enter_solo_mouse_));
         savePara(zlstate::PEnterSoloKey::kID, static_cast<float>(enter_solo_key_));
         savePara(zlstate::PExitSoloMouse::kID, static_cast<float>(exit_solo_mouse_));
@@ -120,7 +140,7 @@ namespace zlgui {
     }
 
     bool UIState::checkMouseKeyMatch(const MouseActionType action_type, const juce::ModifierKeys& mods,
-                                    const MouseActionType mouse_option, const KeyActionType key_option) const {
+                                     const MouseActionType mouse_option, const KeyActionType key_option) const {
         bool key_match{false};
         switch (key_option) {
         case KeyActionType::kNone: {
@@ -139,8 +159,11 @@ namespace zlgui {
             key_match = mods.isAltDown();
             break;
         }
-        default: break;
         }
-        return action_type == mouse_option && key_match;
+        if (!key_match) {
+            return false;
+        }
+
+        return action_type == mouse_option;
     }
 }

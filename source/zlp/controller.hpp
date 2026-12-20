@@ -58,13 +58,24 @@ namespace zlp {
 
         void prepare(double sample_rate, size_t max_num_samples);
 
-        void prepareBuffer();
+        void prepareBuffer(bool main_mono, bool side_mono, bool external_side);
 
         void process(const std::array<float*, 4>& buffer, size_t num_samples, bool is_bypass);
 
         void setFilterStatus(const size_t idx, const FilterStatus filter_status) {
-            a_filter_status_[idx].store(filter_status, std::memory_order::relaxed);
+            const auto previous = a_filter_status_[idx].exchange(filter_status, std::memory_order::relaxed);
+            if (previous == FilterStatus::kOff && filter_status != FilterStatus::kOff) {
+                to_reset_band_[idx].signal();
+            }
             to_update_filter_status_.signal();
+            to_update_.signal();
+        }
+
+        void setFilterType(const size_t idx, const zldsp::filter::FilterType type) {
+            emptys_[idx].setFilterType(type);
+            to_update_dynamic_status_.signal();
+            to_update_empty_bases_[idx].signal();
+            to_update_spec_response_.signal();
             to_update_.signal();
         }
 
@@ -93,25 +104,27 @@ namespace zlp {
             to_update_.signal();
         }
 
-        void setExtSide(const bool is_ext_side) {
-            a_is_ext_side_.store(is_ext_side, std::memory_order::relaxed);
-            to_update_.signal();
-        }
-
-        bool getExtSide() const {
-            return is_ext_side_;
-        }
-
         auto& getAnalyzerSender() {
             return analyzer_sender_;
         }
 
         void setLoudnessMatchON(const bool f) {
-            a_loudness_matcher_on_.store(f, std::memory_order::relaxed);
+            if (f == getLoudnessMatchON()) {
+                return;
+            }
+            loudness_match_state_.store(f ? LoudnessMatchState::kStarting : LoudnessMatchState::kOff,
+                                        std::memory_order::relaxed);
             to_update_.signal();
         }
 
+        bool getLoudnessMatchON() const {
+            return loudness_match_state_.load(std::memory_order::relaxed) != LoudnessMatchState::kOff;
+        }
+
         double getLUFSMatcherDiff() const {
+            if (loudness_match_state_.load(std::memory_order_acquire) != LoudnessMatchState::kOn) {
+                return std::numeric_limits<double>::quiet_NaN();
+            }
             return loudness_matcher_.getDiff();
         }
 
@@ -342,6 +355,7 @@ namespace zlp {
         std::array<std::atomic<FilterStatus>, kBandNum> a_filter_status_{};
         std::array<FilterStatus, kBandNum> filter_status_{FilterStatus::kOff};
         zlchore::thread::Notifier to_update_filter_status_{false};
+        std::array<zlchore::thread::Notifier, kBandNum> to_reset_band_{};
         std::vector<size_t> on_bands_{};
         // filter l/r/m/s
         std::array<std::atomic<FilterStereo>, kBandNum> a_lrms_{};
@@ -456,7 +470,7 @@ namespace zlp {
 
         SideStatus side_status_{SideStatus::kNotRequired};
 
-        std::atomic<bool> a_is_ext_side_{false};
+        bool c_main_mono_{false}, c_side_mono_{false};
         bool is_ext_side_{false};
 
         zldsp::analyzer::AnalyzerSenderBase<float, 3> analyzer_sender_{};
@@ -467,7 +481,8 @@ namespace zlp {
         std::array<float*, 2> side_analyzer_ptrs_{};
 
         // loudness matcher
-        std::atomic<bool> a_loudness_matcher_on_{false};
+        enum class LoudnessMatchState { kOff, kStarting, kOn };
+        std::atomic<LoudnessMatchState> loudness_match_state_{LoudnessMatchState::kOff};
         bool loudness_matcher_on_{false};
         zldsp::loudness::LUFSMatcher<float> loudness_matcher_{true};
 

@@ -41,8 +41,8 @@ namespace zlpanel::multilingual::es {
         "Ajusta el umbral relativo de la banda.",
         "Ajusta el umbral relativo total.",
         "Ajusta la anchura del codo (Knee) del procesamiento dinámico.",
-        "Ajusta el tiempo de ataque del procesamiento dinámico.",
-        "Ajusta el tiempo de relajación del procesamiento dinámico.",
+        "Ajusta el tiempo de ataque del procesamiento dinámico. Es aproximadamente el tiempo que tarda la ganancia en pasar de la base al objetivo.",
+        "Ajusta el tiempo de relajación del procesamiento dinámico. Es aproximadamente el tiempo que tarda la ganancia en volver del objetivo a la base.",
         // top controls
         "Muestra/oculta el panel de ajustes de la interfaz.",
         "Muestra/oculta el explorador de preajustes.",

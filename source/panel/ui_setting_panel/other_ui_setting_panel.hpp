@@ -11,7 +11,9 @@
 
 #include "../../state/ui_state.hpp"
 
-#include "../../gui/gui.hpp"
+#include "../../gui/combobox/compact_combobox/compact_combobox.hpp"
+#include "../../gui/label/name_look_and_feel.hpp"
+#include "../../gui/slider/compact_linear_slider/compact_linear_slider.hpp"
 #include "../../PluginProcessor.hpp"
 #include "../helper/panel_constants.hpp"
 
@@ -38,6 +40,10 @@ namespace zlpanel {
         zlgui::UIState& base_;
         zlgui::label::NameLookAndFeel name_laf_;
 
+        juce::Label ui_style_label_;
+        zlgui::combobox::CompactCombobox ui_style_box_;
+        juce::Label value_style_label_;
+        zlgui::combobox::CompactCombobox value_style_box_;
         juce::Label refresh_rate_label_;
         zlgui::combobox::CompactCombobox refresh_rate_box_;
         juce::Label fft_quality_label_;

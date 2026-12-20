@@ -12,7 +12,9 @@
 #include "../../../../state/ui_state.hpp"
 
 #include "../../../../PluginProcessor.hpp"
-#include "../../../../gui/gui.hpp"
+#include "../../../../gui/attachment/component_updater.hpp"
+#include "../../../../gui/attachment/slider_attachment.hpp"
+#include "../../../../gui/slider/extra_slider/snapping_slider.hpp"
 #include "../../../helper/helper.hpp"
 #include "../../../multilingual/tooltip_helper.hpp"
 
@@ -53,13 +55,6 @@ namespace zlpanel {
     private:
         static constexpr int kFFTFreezeIdleUpdates{20};
 
-        static constexpr std::array kInitIDs{
-            zlp::PFilterStatus::kID, zlp::PFilterType::kID, zlp::PLRMode::kID,
-            zlp::POrder::kID,
-            zlp::PFreq::kID, zlp::PGain::kID, zlp::PQ::kID,
-            zlp::PDynamicON::kID
-        };
-
         PluginProcessor& p_ref_;
         zlgui::UIState& base_;
         zlgui::attachment::ComponentUpdater updater_{};
@@ -80,12 +75,12 @@ namespace zlpanel {
         float fft_max_{30000.f};
         float slider_max_{30000.f};
 
-        zlgui::slider::SnappingSlider q_slider_;
+        zlgui::slider::SnappingSlider<true> q_slider_;
         std::unique_ptr<zlgui::attachment::SliderAttachment<true>> q_attachment_;
 
         std::atomic<float>* ftype_idx_ref_{};
         float c_ftype_idx_{-1.f};
-        zlgui::slider::SnappingSlider slope_slider_;
+        zlgui::slider::SnappingSlider<true> slope_slider_;
         std::unique_ptr<zlgui::attachment::SliderAttachment<true>> slope_attachment_;
 
         void timerCallback() override;

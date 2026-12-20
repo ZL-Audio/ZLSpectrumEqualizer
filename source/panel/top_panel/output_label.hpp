@@ -12,10 +12,12 @@
 #include "../../state/ui_state.hpp"
 
 #include "../../PluginProcessor.hpp"
-#include "../../gui/gui.hpp"
+#include "../../gui/attachment/component_updater.hpp"
+#include "../../gui/attachment/slider_attachment.hpp"
+#include "../../gui/label/name_look_and_feel.hpp"
+#include "../../gui/slider/extra_slider/snapping_slider.hpp"
 #include "../helper/helper.hpp"
 #include "../multilingual/tooltip_helper.hpp"
-
 #include "../background/panel_background.hpp"
 
 namespace zlpanel {
@@ -32,9 +34,11 @@ namespace zlpanel {
 
         void repaintCallbackSlow();
 
+        int getIdealWidth() const;
+
     private:
-        zlgui::UIState& base_;
         PluginProcessor& p_ref_;
+        zlgui::UIState& base_;
         zlgui::attachment::ComponentUpdater updater_;
 
         PanelBackground control_background_;
@@ -50,10 +54,15 @@ namespace zlpanel {
 
         bool is_over_{false};
 
-        zlgui::slider::SnappingSlider gain_slider_;
+        int wheel_split_x_{0};
+
+        static constexpr float kScaleTextWidthScale = 4.5f;
+        static constexpr float kGainTextWidthScale = 5.f;
+
+        zlgui::slider::SnappingSlider<> gain_slider_;
         zlgui::attachment::SliderAttachment<true> gain_attach_;
 
-        zlgui::slider::SnappingSlider scale_slider_;
+        zlgui::slider::SnappingSlider<> scale_slider_;
         zlgui::attachment::SliderAttachment<true> scale_attach_;
 
         void checkUpdate();

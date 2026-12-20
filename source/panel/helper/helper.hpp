@@ -18,3 +18,8 @@
 #include "combobox_helper.hpp"
 #include "band_helper.hpp"
 #include "freq_helper.hpp"
+#include "../../chore/thread/tri_buffer.hpp"
+
+namespace zlpanel {
+    using zlchore::thread::TriBuffer;
+}

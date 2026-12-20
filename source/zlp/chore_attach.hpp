@@ -26,7 +26,7 @@ namespace zlp {
         Controller& controller_;
 
         static constexpr std::array kIDs{
-            PExtSide::kID, PSpecResolution::kID,
+            PSpecResolution::kID,
             PSpecSmooth::kID, PSpecSmoothType::kID, PSpecTilt::kID,
             PSpecSkewAttack::kID, PSpecSkewRelease::kID, PSpecGate::kID,
             POutputGain::kID, PStaticGain::kID, POutputStereo::kID

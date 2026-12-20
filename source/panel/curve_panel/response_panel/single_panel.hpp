@@ -12,7 +12,6 @@
 #include "../../../state/ui_state.hpp"
 
 #include "../../../PluginProcessor.hpp"
-#include "../../../gui/gui.hpp"
 #include "../../helper/helper.hpp"
 #include "../../multilingual/tooltip_helper.hpp"
 
@@ -39,6 +38,7 @@ namespace zlpanel {
                  std::span<float> xs, float k, float b,
                  zldsp::vector::aligned_vector<float>& base_mag, zldsp::vector::aligned_vector<float>& target_mag,
                  float center_x, float center_mag, float button_mag,
+                 float base_left_x, float base_right_x,
                  bool is_all_pass = false,
                  bool is_first_order = false);
 
@@ -58,15 +58,15 @@ namespace zlpanel {
 
         std::atomic<float> center_y_{0.f};
 
-        std::array<zlchore::thread::TriBuffer<juce::Path>, zlp::kBandNum> base_paths_{};
+        std::array<TriBuffer<juce::Path>, zlp::kBandNum> base_paths_{};
 
-        std::array<zlchore::thread::TriBuffer<juce::Path>, zlp::kBandNum> base_fills_{};
+        std::array<TriBuffer<juce::Path>, zlp::kBandNum> base_fills_{};
 
-        std::array<zlchore::thread::TriBuffer<juce::Path>, zlp::kBandNum> target_fills_{};
+        std::array<TriBuffer<juce::Path>, zlp::kBandNum> target_fills_{};
 
-        std::array<zlchore::thread::TriBuffer<juce::Line<float>>, zlp::kBandNum> button_lines_{};
+        std::array<TriBuffer<juce::Line<float>>, zlp::kBandNum> button_lines_{};
 
-        std::array<zlchore::thread::TriBuffer<juce::Line<float>>, zlp::kBandNum> all_pass_lines_{};
+        std::array<TriBuffer<juce::Line<float>>, zlp::kBandNum> all_pass_lines_{};
 
         std::array<float, zlp::kBandNum> base_stroke_alpha_{};
         std::array<float, zlp::kBandNum> base_fill_alpha_{};

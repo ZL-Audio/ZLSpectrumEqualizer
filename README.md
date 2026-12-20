@@ -61,6 +61,8 @@ ZL Spectrum Equalizer is licensed under AGPLv3, as found in the [LICENSE.md](LIC
 
 Copyright (c) 2023-2026 [zsliu98](https://github.com/zsliu98)
 
+[ZLGUI](https://github.com/ZL-Audio/ZLGUI) by ZL Audio ([Apache-2.0](source/gui/LICENSE.md))
+
 JUCE framework from [JUCE](https://github.com/juce-framework/JUCE)
 
 JUCE template from [pamplejuce](https://github.com/sudara/pamplejuce)
@@ -73,7 +75,11 @@ JUCE template from [pamplejuce](https://github.com/sudara/pamplejuce)
 
 ## References
 
+Darabundit, Champ C., and Jonathan S. Abel. [*Conformal Maps for the Discretization of Analog Filters Near the Nyquist Limit.*](https://www.dafx.de/paper-archive/2021/proceedings/papers/DAFx20in21_paper_15.pdf). DAFx. (2021).
+
 Yuriy Ivantsov. *On the Ideal Bilinear and Biquadratic Digital Filter*. (2025).
+
+Tomás Oliveira e Silva. [*Rational Orthonormal Functions on the Unit Circle and on the Imaginary Axis, with Applications in System Identification*](https://sweet.ua.pt/tos/bib/8.2.pdf). (1999).
 
 Dimitrios Giannoulis, Michael Massberg, and Joshua D. Reiss. *Digital dynamic range compressor design—A tutorial and analysis*. Journal of the Audio Engineering Society. (2012).
 

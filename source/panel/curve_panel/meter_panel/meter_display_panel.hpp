@@ -13,7 +13,6 @@
 
 #include "../../../PluginProcessor.hpp"
 #include "../../helper/helper.hpp"
-#include "../../../chore/thread/tri_buffer.hpp"
 #include "../../../dsp/analyzer/mag_analyzer/mag_receiver_base.hpp"
 #include "meter_top_panel.hpp"
 
@@ -51,7 +50,7 @@ namespace zlpanel {
 
         AtomicBound<float> pending_bound_;
         std::atomic<float> pending_font_size_{0.f};
-        zlchore::thread::TriBuffer<MeterBounds> bounds_;
+        TriBuffer<MeterBounds> bounds_;
 
         std::array<float, 2> pre_peaks_{}, out_peaks_{};
         std::array<float, 2> previous_pre_{-240.f, -240.f};

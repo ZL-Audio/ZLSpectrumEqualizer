@@ -12,10 +12,16 @@
 #include "../../../state/ui_state.hpp"
 
 #include "../../../PluginProcessor.hpp"
-#include "../../../gui/gui.hpp"
+#include "../../../gui/attachment/button_attachment.hpp"
+#include "../../../gui/attachment/combobox_attachment.hpp"
+#include "../../../gui/attachment/component_updater.hpp"
+#include "../../../gui/attachment/slider_attachment.hpp"
+#include "../../../gui/button/click_button/click_button.hpp"
+#include "../../../gui/combobox/compact_combobox/compact_combobox.hpp"
+#include "../../../gui/label/name_look_and_feel.hpp"
+#include "../../../gui/slider/two_value_rotary_slider/two_value_rotary_slider.hpp"
 #include "../../helper/helper.hpp"
 #include "../../multilingual/tooltip_helper.hpp"
-
 #include "../../background/panel_background.hpp"
 
 namespace zlpanel {
@@ -34,6 +40,10 @@ namespace zlpanel {
         void resized() override;
 
         void repaintCallBackSlow();
+
+        void setMono(const bool mono) {
+            combobox_helper::setMono(stereo_box_, mono_icon_, mono);
+        }
 
     private:
         PluginProcessor& p_ref_;
@@ -58,6 +68,7 @@ namespace zlpanel {
         zlgui::button::ClickButton lm_button_;
 
         zlgui::combobox::CompactCombobox stereo_box_;
+        juce::DrawableComponent mono_icon_;
         zlgui::attachment::ComboBoxAttachment<true> stereo_attach_;
 
         void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier& property) override;

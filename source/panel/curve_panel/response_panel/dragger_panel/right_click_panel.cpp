@@ -106,11 +106,19 @@ namespace zlpanel {
 
     void RightClickPanel::visibilityChanged() {
         if (isVisible()) {
-            const auto f = base_.getSelectedBand() < zlp::kBandNum;
-            for (auto& b : {&invert_button_, &lr_split_button_, &ms_split_button_, &copy_button_}) {
-                b->setInterceptsMouseClicks(f, f);
-                b->setAlpha(f ? 1.f : .25f);
-            }
+            updateActions();
+        }
+    }
+
+    void RightClickPanel::updateActions() {
+        const auto selected = base_.getSelectedBand() < zlp::kBandNum;
+        const auto can_split = selected && !base_.mono_inputs.main;
+        for (auto* button : {&invert_button_, &lr_split_button_, &ms_split_button_, &copy_button_}) {
+            const bool split = button == &lr_split_button_ || button == &ms_split_button_;
+            const bool enabled = split ? can_split : selected;
+            button->setEnabled(enabled);
+            button->setInterceptsMouseClicks(false, enabled);
+            button->setAlpha(enabled ? 1.f : .25f);
         }
     }
 
@@ -131,28 +139,9 @@ namespace zlpanel {
         if (band1 == zlp::kBandNum) {
             return;
         }
-        const auto band2 = band_helper::findOffBand(p_ref_);
+        const auto band2 = band_helper::splitBand(p_ref_, band1, stereo1, stereo2);
         if (band2 == zlp::kBandNum) {
             return;
-        }
-        const auto band1_s = std::to_string(band1);
-        const auto band2_s = std::to_string(band2);
-        for (auto& ID : kIDs) {
-            if (ID != zlp::PLRMode::kID) {
-                auto* para1 = p_ref_.parameters_.getParameter(ID + band1_s);
-                auto* para2 = p_ref_.parameters_.getParameter(ID + band2_s);
-                updateValue(para2, para1->getValue());
-            }
-        }
-        auto* para1 = p_ref_.parameters_.getParameter(zlp::PLRMode::kID + band1_s);
-        auto* para2 = p_ref_.parameters_.getParameter(zlp::PLRMode::kID + band2_s);
-        if (std::abs(para1->convertFrom0to1(para1->getValue()) - static_cast<float>(stereo1)) < .1f) {
-            updateValue(para2, para2->convertTo0to1(static_cast<float>(stereo2)));
-        } else if (std::abs(para1->convertFrom0to1(para1->getValue()) - static_cast<float>(stereo2)) < .1f) {
-            updateValue(para2, para2->convertTo0to1(static_cast<float>(stereo1)));
-        } else {
-            updateValue(para1, para1->convertTo0to1(static_cast<float>(stereo1)));
-            updateValue(para2, para2->convertTo0to1(static_cast<float>(stereo2)));
         }
         base_.setSelectedBand(band2);
         setVisible(false);
@@ -175,14 +164,7 @@ namespace zlpanel {
             juce::ValueTree filter{juce::Identifier{"filter" + std::to_string(i)}};
             tree.addChild(filter, i, nullptr);
             i += 1;
-            const auto band_s = std::to_string(band);
-
-            for (auto& para_ID : kIDs) {
-                const auto* para = p_ref_.parameters_.getParameter(para_ID + band_s);
-                filter.setProperty(para_ID,
-                                   para->getCurrentValueAsText(),
-                                   nullptr);
-            }
+            band_helper::writeBandToValueTree(p_ref_, band, filter);
         }
 
         juce::SystemClipboard::copyTextToClipboard(tree.toXmlString());
@@ -202,13 +184,7 @@ namespace zlpanel {
             const size_t band = band_helper::findOffBand(p_ref_);
             if (band == zlp::kBandNum) { return; }
 
-            const auto band_s = std::to_string(band);
-            for (auto& para_ID : kIDs) {
-                if (filter.hasProperty(para_ID)) {
-                    auto* para = p_ref_.parameters_.getParameter(para_ID + band_s);
-                    updateValue(para, para->getValueForText(filter.getProperty(para_ID)));
-                }
-            }
+            band_helper::applyBandFromValueTree(p_ref_, band, filter);
             base_.getSelectedBandSet().addToSelection(band);
             base_.setSelectedBand(band);
         }

@@ -42,8 +42,7 @@ namespace zlp {
         if (parameter_ID.startsWith(PFilterStatus::kID)) {
             controller_.setFilterStatus(idx_, static_cast<FilterStatus>(std::round(value)));
         } else if (parameter_ID.startsWith(PFilterType::kID)) {
-            empty_.setFilterType(PFilterType::convertToFilterType(value));
-            signal();
+            controller_.setFilterType(idx_, PFilterType::convertToFilterType(value));
         } else if (parameter_ID.startsWith(POrder::kID)) {
             empty_.setOrder(POrder::kOrderArray[static_cast<size_t>(std::round(value))]);
             signal();

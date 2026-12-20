@@ -47,7 +47,8 @@ PluginProcessor::PluginProcessor() :
                    juce::Identifier(zlstate::schema::kNonAutomatableState),
                    zlstate::getNAParameterLayout()),
     controller_(*this),
-    a_bypass_(*parameters_.getRawParameterValue(zlp::PBypass::kID)) {
+    ext_side_(*parameters_.getRawParameterValue(zlp::PExtSide::kID)),
+    bypass_(*parameters_.getRawParameterValue(zlp::PBypass::kID)) {
     for (size_t i = 0; i < zlp::kBandNum; ++i) {
         filter_attachments_[i] = std::make_unique<zlp::FilterAttach>(*this, parameters_, controller_, i);
         filter_dynamic_attachments_[i] = std::make_unique<zlp::FilterDynamicAttach>(*this, parameters_, controller_, i);
@@ -96,15 +97,12 @@ void PluginProcessor::changeProgramName(int, const juce::String&) {
 }
 
 void PluginProcessor::prepareToPlay(const double sample_rate, const int samples_per_block) {
-    sample_rate_.store(sample_rate, std::memory_order::relaxed);
-
-    dummy_main_.resize(static_cast<size_t>(samples_per_block));
+    juce::ignoreUnused(samples_per_block);
+    processorLayoutsChanged();
     const juce::PluginHostType hostType;
     update_channel_layout_per_call_ = hostType.isMaschine();
-
-    controller_.prepare(sample_rate, static_cast<size_t>(samples_per_block));
-
-    updateChannelLayout();
+    controller_.prepare(sample_rate, kMaxChunkSize);
+    sample_rate_.store(sample_rate, std::memory_order::relaxed);
 }
 
 void PluginProcessor::releaseResources() {
@@ -130,7 +128,7 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 
 void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                                    juce::MidiBuffer&) {
-    const auto bypass = a_bypass_.load(std::memory_order::relaxed) > .5f;
+    const auto bypass = bypass_.load(std::memory_order::relaxed) > .5f;
     processBlockInternal(buffer, bypass);
 }
 
@@ -183,116 +181,56 @@ void PluginProcessor::setStateInformation(const void* data, const int size_in_by
                                              juce::Identifier(zlstate::schema::kNonAutomatableState)));
 }
 
-void PluginProcessor::updateChannelLayout() {
-    const auto* main_bus = getBus(true, 0);
-    const auto* aux_bus = getBus(true, 1);
-    channel_layout_ = kInvalid;
-    if (main_bus == nullptr) {
-        return;
-    }
-    const bool aux_disabled = (aux_bus == nullptr || !aux_bus->isEnabled());
-    if (aux_disabled) {
-        pointers_[2] = nullptr;
-        pointers_[3] = nullptr;
-    }
-    if (main_bus->getCurrentLayout() == juce::AudioChannelSet::mono()) {
-        pointers_[1] = dummy_main_.data();
-        if (aux_disabled) {
-            channel_layout_ = kMain1Aux0;
-        } else if (aux_bus->getCurrentLayout() == juce::AudioChannelSet::mono()) {
-            channel_layout_ = kMain1Aux1;
-        } else if (aux_bus->getCurrentLayout() == juce::AudioChannelSet::stereo()) {
-            channel_layout_ = kMain1Aux2;
-        }
-    } else if (main_bus->getCurrentLayout() == juce::AudioChannelSet::stereo()) {
-        if (aux_disabled) {
-            channel_layout_ = kMain2Aux0;
-        } else if (aux_bus->getCurrentLayout() == juce::AudioChannelSet::mono()) {
-            channel_layout_ = kMain2Aux1;
-        } else if (aux_bus->getCurrentLayout() == juce::AudioChannelSet::stereo()) {
-            channel_layout_ = kMain2Aux2;
-        }
-    }
+void PluginProcessor::processorLayoutsChanged() {
+    const auto main = getMainBusNumInputChannels();
+    const auto aux = getChannelCountOfBus(true, 1);
+    static constexpr ChannelLayout layouts[2][3] = {
+        {kMain1Aux0, kMain1Aux1, kMain1Aux2},
+        {kMain2Aux0, kMain2Aux1, kMain2Aux2}
+    };
+    const auto layout = main >= 1 && main <= 2 && aux >= 0 && aux <= 2 ? layouts[main - 1][aux] : kInvalid;
+    channel_layout_.store(layout, std::memory_order::relaxed);
 }
 
 void PluginProcessor::processBlockInternal(juce::AudioBuffer<float>& buffer, const bool bypass) {
-    juce::ScopedNoDenormals noDenormals;
-    if (buffer.getNumSamples() == 0) {
-        return; // ignore empty blocks
-    }
-    if (update_channel_layout_per_call_) {
-        updateChannelLayout();
-    }
-    controller_.prepareBuffer();
-    const auto ext_side = controller_.getExtSide();
-    const auto num_samples = static_cast<size_t>(buffer.getNumSamples());
-    switch (channel_layout_) {
-    case kMain1Aux0: {
-        pointers_[0] = buffer.getWritePointer(0);
-        zldsp::vector::copy(pointers_[1], pointers_[0], num_samples);
-
-        controller_.process(pointers_, num_samples, bypass);
-        break;
-    }
-    case kMain1Aux1: {
-        pointers_[0] = buffer.getWritePointer(0);
-        zldsp::vector::copy(pointers_[1], pointers_[0], num_samples);
-        if (ext_side) {
-            pointers_[2] = buffer.getWritePointer(1);
-            pointers_[3] = pointers_[2];
-        }
-
-        controller_.process(pointers_, num_samples, bypass);
-        break;
-    }
-    case kMain1Aux2: {
-        pointers_[0] = buffer.getWritePointer(0);
-        zldsp::vector::copy(pointers_[1], pointers_[0], num_samples);
-        if (ext_side) {
-            pointers_[2] = buffer.getWritePointer(1);
-            pointers_[3] = buffer.getWritePointer(2);
-        }
-
-        controller_.process(pointers_, num_samples, bypass);
-        break;
-    }
-    case kMain2Aux0: {
-        pointers_[0] = buffer.getWritePointer(0);
-        pointers_[1] = buffer.getWritePointer(1);
-
-        controller_.process(pointers_, num_samples, bypass);
-        break;
-    }
-    case kMain2Aux1: {
-        pointers_[0] = buffer.getWritePointer(0);
-        pointers_[1] = buffer.getWritePointer(1);
-        if (ext_side) {
-            pointers_[2] = buffer.getWritePointer(2);
-            pointers_[3] = pointers_[2];
-        }
-
-        controller_.process(pointers_, num_samples, bypass);
-        break;
-    }
-    case kMain2Aux2: {
-        pointers_[0] = buffer.getWritePointer(0);
-        pointers_[1] = buffer.getWritePointer(1);
-        if (ext_side) {
-            pointers_[2] = buffer.getWritePointer(2);
-            pointers_[3] = buffer.getWritePointer(3);
-        }
-
-        controller_.process(pointers_, num_samples, bypass);
-        break;
-    }
-    case kInvalid: {
+    juce::ScopedNoDenormals no_denormals;
+    if (buffer.getNumSamples() <= 0) {
         return;
     }
+    if (update_channel_layout_per_call_) {
+        processorLayoutsChanged();
+    }
+    const auto routing = getInputRouting();
+    const auto mono = routing.monoInputs();
+    const int main_channels = mono.main ? 1 : 2;
+    if (routing.layout == kInvalid || buffer.getNumChannels() < main_channels) {
+        return;
+    }
+    const bool has_aux = routing.external_side && routing.layout != kMain1Aux0 && routing.layout != kMain2Aux0
+        && buffer.getNumChannels() >= main_channels + (mono.side ? 1 : 2);
+    controller_.prepareBuffer(mono.main, mono.side, routing.external_side);
+
+    // Keep the audio thread's writable mono scratch bounded even if the host exceeds its block estimate.
+    const auto total_samples = static_cast<size_t>(buffer.getNumSamples());
+    for (size_t start = 0; start < total_samples; start += kMaxChunkSize) {
+        const auto num_samples = std::min(kMaxChunkSize, total_samples - start);
+        const auto offset = static_cast<int>(start);
+        std::array<float*, 4> pointers{};
+        pointers[0] = buffer.getWritePointer(0, offset);
+        if (mono.main) {
+            pointers[1] = dummy_main_.data();
+            zldsp::vector::copy(pointers[1], pointers[0], num_samples);
+        } else {
+            pointers[1] = buffer.getWritePointer(1, offset);
+        }
+        if (has_aux) {
+            pointers[2] = buffer.getWritePointer(main_channels, offset);
+            pointers[3] = mono.side ? pointers[2] : buffer.getWritePointer(main_channels + 1, offset);
+        }
+        controller_.process(pointers, num_samples, bypass);
     }
 }
 
-juce::AudioProcessor*JUCE_CALLTYPE
-
-createPluginFilter() {
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
     return new PluginProcessor();
 }

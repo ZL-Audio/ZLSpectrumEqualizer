@@ -37,7 +37,9 @@ namespace zlpanel {
         addChildComponent(spec_setting_panel_);
         top_panel_.setBufferedToImage(true);
         addAndMakeVisible(top_panel_);
+        output_panel_.setBufferedToImage(true);
         addChildComponent(output_panel_);
+        analyzer_panel_.setBufferedToImage(true);
         addChildComponent(analyzer_panel_);
         addAndMakeVisible(piano_roll_panel_);
         piano_roll_panel_.addMouseListener(this, true);
@@ -104,7 +106,7 @@ namespace zlpanel {
         const auto padding = getPaddingSize(font_size);
         const auto output_width = output_panel_.getIdealWidth();
         const auto output_height = output_panel_.getIdealHeight();
-        output_panel_.setBounds(bound.getWidth() - output_width - 2 * padding, plot_bound.getY(),
+        output_panel_.setBounds(top_panel_.getX() + top_panel_.getOutputLabelX(), plot_bound.getY(),
                                 output_width, output_height);
 
         const auto analyzer_width = analyzer_panel_.getIdealWidth();

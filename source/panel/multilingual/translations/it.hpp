@@ -41,8 +41,8 @@ namespace zlpanel::multilingual::it {
         "Regola la soglia relativa della banda.",
         "Regola la soglia relativa totale.",
         "Regola l'ampiezza del ginocchio (Knee) dell'elaborazione dinamica.",
-        "Regola il tempo di attacco dell'elaborazione dinamica.",
-        "Regola il tempo di rilascio dell'elaborazione dinamica.",
+        "Regola il tempo di attacco dell'elaborazione dinamica. È approssimativamente il tempo impiegato dal guadagno per passare dal valore di base a quello target.",
+        "Regola il tempo di rilascio dell'elaborazione dinamica. È approssimativamente il tempo impiegato dal guadagno per tornare dal valore target a quello di base.",
         // top controls
         "Mostra/nasconde il pannello delle impostazioni dell'interfaccia.",
         "Mostra/nasconde il browser dei preset.",

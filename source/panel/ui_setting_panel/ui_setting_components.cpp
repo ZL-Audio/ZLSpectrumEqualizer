@@ -8,7 +8,6 @@
 // You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ui_setting_components.hpp"
-
 #include "../helper/paint_selected_card.hpp"
 
 namespace zlpanel {
@@ -121,5 +120,4 @@ namespace zlpanel {
             onTabSelected(index);
         }
     }
-
 }

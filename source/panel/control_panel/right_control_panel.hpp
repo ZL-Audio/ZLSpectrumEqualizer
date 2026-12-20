@@ -12,15 +12,20 @@
 #include "../../state/ui_state.hpp"
 
 #include "../../PluginProcessor.hpp"
-#include "../../gui/gui.hpp"
+#include "../../gui/attachment/button_attachment.hpp"
+#include "../../gui/attachment/combobox_attachment.hpp"
+#include "../../gui/attachment/component_updater.hpp"
+#include "../../gui/attachment/slider_attachment.hpp"
+#include "../../gui/button/click_button/click_button.hpp"
+#include "../../gui/combobox/compact_combobox/compact_combobox.hpp"
+#include "../../gui/slider/compact_linear_slider/compact_linear_slider.hpp"
 #include "../helper/helper.hpp"
 #include "../multilingual/tooltip_helper.hpp"
 
 #include "../background/panel_background.hpp"
 
 namespace zlpanel {
-    class RightControlPanel final : public juce::Component,
-                                    private juce::ValueTree::Listener {
+    class RightControlPanel final : public juce::Component {
     public:
         explicit RightControlPanel(PluginProcessor& p, zlgui::UIState& base,
                                    const multilingual::TooltipHelper& tooltip_helper);
@@ -68,8 +73,6 @@ namespace zlpanel {
 
         zlgui::slider::CompactLinearSlider<true, true, true> release_slider_;
         std::unique_ptr<zlgui::attachment::SliderAttachment<true>> release_attachment_;
-
-        zlgui::label::NameLookAndFeel label_laf_;
 
         int c_dynamic_mode_{-1};
     };

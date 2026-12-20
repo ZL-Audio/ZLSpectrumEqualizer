@@ -40,6 +40,8 @@ namespace zlpanel {
 
         void updateSampleRate(double sample_rate);
 
+        void setMainMono(bool mono);
+
         void run() override;
 
         bool getDraggedBandValues(const juce::Component* component, double& frequency, float& gain);
@@ -111,6 +113,7 @@ namespace zlpanel {
 
         std::array<std::atomic<bool>, zlp::kBandNum> dynamic_ons_{};
         std::array<bool, zlp::kBandNum> c_dynamic_ons_{};
+        TriBuffer<std::array<bool, zlp::kBandNum>> displayed_dynamic_ons_{};
         zlchore::thread::Notifier to_update_dynamic_ons_{};
 
         std::array<std::atomic<zlp::FilterStatus>, zlp::kBandNum> filter_status_{};
@@ -119,6 +122,7 @@ namespace zlpanel {
 
         std::array<std::atomic<int>, zlp::kBandNum> lr_modes_{};
         std::array<int, zlp::kBandNum> c_lr_modes_{};
+        std::atomic<bool> main_mono_{false};
         zlchore::thread::Notifier to_update_lr_modes_{};
         std::array<std::vector<size_t>, 5> on_lr_indices_{};
         std::array<bool, 5> to_update_lr_flags_{};
@@ -131,14 +135,16 @@ namespace zlpanel {
         zldsp::vector::aligned_vector<float> delta_dsp_{};
         zlchore::thread::Notifier to_update_fft_resolution_{false};
         std::array<zldsp::vector::aligned_vector<float>, 5> interpolated_deltas_{};
-        zldsp::interpolation::SeqMakima<float> makima_{};
+        std::unique_ptr<zldsp::interpolation::SeqMakima<float>> makima_;
 
         // center x, left x, right x, center y, base button y, target button y
         std::array<std::array<std::atomic<float>, 6>, zlp::kBandNum> points_{};
 
         void parameterChanged(const juce::String& parameter_ID, float value) override;
 
-        void updateCurveParas();
+        bool isDynamicActive(size_t band) const;
+
+        void updateCurveParas(bool update_dynamic_ons);
 
         bool updateCurveMags();
 

@@ -1,15 +1,16 @@
 // Copyright (C) 2026 - zsliu98
-// This file is part of ZLSpectrumEqualizer
+// This file is part of ZLEqualizer
 //
-// ZLSpectrumEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
+// ZLEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
 //
-// ZLSpectrumEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+// ZLEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 //
-// You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
+// You should have received a copy of the GNU Affero General Public License along with ZLEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #pragma once
 
 #include <complex>
+#include <cstdint>
 #include <limits>
 #include "../helpers.hpp"
 #include "../iir_filter/coeff/ivantsov_common.hpp"
@@ -17,9 +18,10 @@
 #include "../iir_filter/coeff/ivantsov_svf_coeff.hpp"
 #include "../ideal_filter/coeff/ideal_coeff.hpp"
 
+#if ZL_ENABLE_FILTER_SCALED_PASS
 namespace zldsp::filter::scaled_pass {
     struct Context {
-        double w{}, root{};
+        double w{}, s{};
     };
 
     struct Factor {
@@ -27,13 +29,13 @@ namespace zldsp::filter::scaled_pass {
     };
 
     struct Coefficients {
-        static constexpr size_t kMaxOrder = 16, kMaxTail = 64, kMaxKnee = 13;
+        static constexpr size_t kMaxOrder = 16, kMaxTail = 16, kMaxKnee = 13;
         static constexpr size_t kMaxFirst = kMaxTail + 1;
         static constexpr size_t kMaxSecond = kMaxOrder / 2 + kMaxKnee;
 
         size_t first_count{}, second_count{}, group_count{};
-        std::array<size_t, kMaxFirst> first_groups{};
-        std::array<size_t, kMaxSecond> second_groups{};
+        std::array<uint8_t, kMaxFirst> first_groups{};
+        std::array<uint8_t, kMaxSecond> second_groups{};
         std::array<std::array<double, 3>, kMaxFirst> first{};
         std::array<std::array<double, 5>, kMaxSecond> second{};
 
@@ -45,33 +47,44 @@ namespace zldsp::filter::scaled_pass {
     namespace detail {
         template <class Coeff>
         struct DigitalBackend {
-            static Context getContext(const double w0) {
-                const auto w = ivantsov::getWrappingW2(w0);
-                return {w, std::sqrt(w)};
+            struct FrequencyState {
+                ivantsov::BaseMap base{};
+                double dr{}, ds{};
+            };
+
+            static constexpr bool kScaleDependentContext = true;
+
+            static constexpr ivantsov::Field warp(const bool hp) noexcept {
+                return ivantsov::profile(hp ? kHighPass : kLowPass).warp;
+            }
+
+            static FrequencyState getFrequencyState(const double w0, const bool hp, const size_t order) {
+                const auto base = ivantsov::baseMapAt(w0, hp);
+                const auto w = warp(hp);
+                if (w.empty()) { return {base}; }
+                const auto u = ivantsov::frequencyCoord(w0);
+                const auto t2 = ivantsov::localizedTermFromU(u);
+                const auto asym = 2.0 * u - 1.0;
+                const auto sw = ivantsov::evalField(w, t2, asym, ivantsov::orderCoord(order));
+                return {base, ivantsov::splitWeight(base) * sw, base.s0 * sw};
+            }
+
+            static Context getContext(const FrequencyState& state, const double scale) {
+                return {state.base.r0 + scale * state.dr, state.base.s0 + scale * state.ds};
             }
 
             static Factor getFactor(const Context context, const bool hp, const double tau, const double sqrt_tau) {
-                if (!hp) {
-                    const auto r = std::sqrt(ivantsov::kSigmaSq + context.w * tau);
-                    const auto inv = 1.0 / (pi + ivantsov::kSigma);
-                    return {(pi + r) * inv, (pi - r) * inv, 2.0 * pi * inv, 2.0 * r * inv};
-                }
-                const auto v = sqrt_tau / context.root;
-                const auto r = std::sqrt(1.0 + ivantsov::kSigmaSq * v * v);
-                const auto t = pi * v;
-                return {r + t, t - r, 2.0 * t, 2.0 * r};
+                const auto d = hp ? sqrt_tau : 1.0;
+                const auto r = hp ? std::sqrt(context.w + context.s * tau) : std::sqrt(context.s + context.w * tau);
+                return {d + r, d - r, 2.0 * d, 2.0 * r};
             }
 
-            static std::array<double, 3> get1Pass(const Context context, const bool hp) {
-                return Coeff::get1PassFromW2(context.w, hp);
-            }
-
-            static std::array<double, 5> get2Pass(const Context context, const bool hp, const double q) {
-                return Coeff::get2PassFromW2(context.w, hp, q);
+            static std::array<double, 5> get2Pass(const Context context, bool, const double q) {
+                return Coeff::get2PassDenominator(context.w, context.s, q);
             }
 
             static std::array<double, 5> getPassPeak(const Context context, const double gain, const double q) {
-                return Coeff::getPeakFromW2(context.w, gain, q);
+                return Coeff::getPeak({context.w, context.s, context.w, context.w * context.s}, gain, q);
             }
 
             static std::complex<double> coordinate(const double w) { return std::polar(1.0, -w); }
@@ -83,10 +96,14 @@ namespace zldsp::filter::scaled_pass {
 
     template <>
     struct Backend<IvantsovCoeff> : detail::DigitalBackend<IvantsovCoeff> {
-        static std::array<double, 3> get1ModifiedPass(const Context context,
-                                                      const std::array<double, 3>& native, const Factor factor) {
-            const auto increment = 2.0 * pi / (pi + std::sqrt(context.w + ivantsov::kSigmaSq));
-            return {increment, native[1] * factor.b0, native[1] * factor.sum};
+        static std::array<double, 3> get1Pass(const Context context, bool) {
+            const auto increment = 2.0 / (1.0 + std::sqrt(context.w + context.s));
+            return {increment, 0.5 * increment, 0.0};
+        }
+
+        static std::array<double, 3> get1ModifiedPass(const Context, const std::array<double, 3>& native,
+                                                      const Factor factor) {
+            return {native[0], native[1] * factor.b0, native[1] * factor.sum};
         }
 
         static std::array<double, 5> get2ModifiedPass(const Context, const std::array<double, 5>& native,
@@ -114,6 +131,10 @@ namespace zldsp::filter::scaled_pass {
 
     template <>
     struct Backend<IvantsovSVFCoeff> : detail::DigitalBackend<IvantsovSVFCoeff> {
+        static std::array<double, 3> get1Pass(const Context context, bool) {
+            return {0.5, 2.0 / (1.0 + std::sqrt(context.w + context.s)), 0.0};
+        }
+
         static std::array<double, 3> get1ModifiedPass(const Context, const std::array<double, 3>& native,
                                                       const Factor& factor) {
             return {native[0] * factor.b0, native[1], native[0] * factor.sum};
@@ -146,8 +167,20 @@ namespace zldsp::filter::scaled_pass {
 
     template <>
     struct Backend<IdealCoeff> {
-        static Context getContext(const double w0) {
-            return {w0 * ppi, w0 * ppi};
+        struct FrequencyState {
+            double w{};
+        };
+
+        static constexpr bool kScaleDependentContext = false;
+
+        static constexpr ivantsov::Field warp(bool) noexcept { return {}; }
+
+        static FrequencyState getFrequencyState(const double w0, bool = false, size_t = 2) {
+            return {w0 * ppi};
+        }
+
+        static Context getContext(const FrequencyState& state, double = 1.0) {
+            return {state.w};
         }
 
         static Factor getFactor(const Context, const bool hp,
@@ -240,3 +273,4 @@ namespace zldsp::filter::scaled_pass {
         return getResponse<Coeff>(coefficients, Backend<Coeff>::coordinate(w), group);
     }
 }
+#endif

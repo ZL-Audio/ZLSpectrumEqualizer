@@ -38,16 +38,13 @@ namespace zlpanel {
         smooth_type_box_.getLAF().setAlignment(zlgui::combobox::Alignment::kLeft);
         for (auto& box : {&resolution_box_, &smooth_type_box_}) {
             box->getLAF().setOption(popup_option);
-            box->setBufferedToImage(true);
             addAndMakeVisible(box);
         }
 
         smooth_slider_.setComponentID(zlp::PSpecSmooth::kID);
         smooth_slider_.getSlider().setSliderSnapsToMousePosition(false);
-        smooth_slider_.setBufferedToImage(true);
         addAndMakeVisible(smooth_slider_);
 
-        setting_button_.setBufferedToImage(true);
         addAndMakeVisible(setting_button_);
 
         setComponentsAlpha(.5f);

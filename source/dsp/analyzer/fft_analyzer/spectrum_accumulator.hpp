@@ -1,18 +1,19 @@
 // Copyright (C) 2026 - zsliu98
-// This file is part of ZLSpectrumEqualizer
+// This file is part of ZLEqualizer
 //
-// ZLSpectrumEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
+// ZLEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
 //
-// ZLSpectrumEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+// ZLEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 //
-// You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
+// You should have received a copy of the GNU Affero General Public License along with ZLEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #pragma once
 
-#include <span>
-#include <vector>
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 namespace zldsp::analyzer {
     class SpectrumAccumulator {
@@ -26,16 +27,31 @@ namespace zldsp::analyzer {
 
         void reset() {
             sum_count_ = 0;
-            std::ranges::fill(sums_, 0.f);
+            std::ranges::fill(sums_, 0.0);
         }
 
-        void process(std::span<float> spectrum_abs_sqr) {
+        [[nodiscard]] bool hasData() const {
+            return sum_count_ > 0;
+        }
+
+        void process(std::span<float> spectrum_abs_sqr, const bool accumulate = true) {
             assert(spectrum_abs_sqr.size() == sums_.size());
-            sum_count_ += 1;
-            const auto mul = 1.0 / static_cast<double>(sum_count_);
-            for (size_t i = 0; i < sums_.size(); ++i) {
-                sums_[i] += spectrum_abs_sqr[i];
-                spectrum_abs_sqr[i] = static_cast<float>(sums_[i] * mul);
+            if (!accumulate && !hasData()) {
+                std::ranges::fill(spectrum_abs_sqr, 0.f);
+                return;
+            }
+            if (accumulate) {
+                sum_count_ += 1;
+                const auto mul = 1.0 / static_cast<double>(sum_count_);
+                for (size_t i = 0; i < sums_.size(); ++i) {
+                    sums_[i] += static_cast<double>(spectrum_abs_sqr[i]);
+                    spectrum_abs_sqr[i] = static_cast<float>(sums_[i] * mul);
+                }
+            } else {
+                const auto mul = 1.0 / static_cast<double>(sum_count_);
+                for (size_t i = 0; i < sums_.size(); ++i) {
+                    spectrum_abs_sqr[i] = static_cast<float>(sums_[i] * mul);
+                }
             }
         }
 

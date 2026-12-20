@@ -12,7 +12,6 @@
 #include "../../../../state/ui_state.hpp"
 
 #include "../../../../PluginProcessor.hpp"
-#include "../../../../gui/gui.hpp"
 #include "../../../helper/helper.hpp"
 #include "../../../../chore/thread/notifier.hpp"
 
@@ -45,7 +44,7 @@ namespace zlpanel {
         };
 
         static constexpr std::array kShiftIDs{
-            zlp::PThresholdAbs::kID, zlp::PThresholdBand::kID, zlp::PThresholdRel::kID, zlp::PKneeW::kID
+            zlp::PThresholdAbs::kID, zlp::PThresholdBand::kID, zlp::PThresholdRel::kID
         };
 
         zlchore::thread::Notifier whole_to_update_{};

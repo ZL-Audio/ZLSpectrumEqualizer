@@ -1,11 +1,11 @@
 // Copyright (C) 2026 - zsliu98
-// This file is part of ZLSpectrumEqualizer
+// This file is part of ZLEqualizer
 //
-// ZLSpectrumEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
+// ZLEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
 //
-// ZLSpectrumEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+// ZLEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 //
-// You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
+// You should have received a copy of the GNU Affero General Public License along with ZLEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #pragma once
 
@@ -22,7 +22,6 @@ namespace zldsp::delay {
 
         void reset() {
             for (auto& s : states_) {
-                s.resize(static_cast<size_t>(capacity_));
                 std::fill(s.begin(), s.end(), FloatType(0));
             }
             head_ = 0;
@@ -38,11 +37,17 @@ namespace zldsp::delay {
             const auto maximum_delay_samples = static_cast<double>(maximum_delay_seconds) * sample_rate;
             capacity_ = static_cast<int>(std::ceil(maximum_delay_samples)) + static_cast<int>(max_num_samples) + 1;
             states_.resize(num_channels);
+            for (auto& s : states_) {
+                s.resize(static_cast<size_t>(capacity_));
+            }
 
             reset();
         }
 
         void process(std::span<FloatType*> input, size_t num_samples) {
+            if (num_samples == 0) {
+                return;
+            }
             // write input samples to states
             const auto next_tail = (tail_ + static_cast<int>(num_samples)) % capacity_;
             if (next_tail > tail_) {
@@ -74,20 +79,10 @@ namespace zldsp::delay {
         }
 
         void setDelay(const FloatType delay_seconds) {
-            const auto delay_samples = static_cast<int>(std::round(delay_seconds * sample_rate_));
-            const auto pre_delay_samples = static_cast<int>(std::round(delay_seconds_ * sample_rate_));
-            const auto delta = delay_samples - pre_delay_samples;
             delay_seconds_ = delay_seconds;
-            if (delta < 0) {
-                tail_ += delta;
-                if (tail_ < 0) {
-                    tail_ += capacity_;
-                }
-            } else {
-                head_ -= delta;
-                if (head_ < 0) {
-                    head_ += capacity_;
-                }
+            head_ = tail_ - getDelayInSamples();
+            if (head_ < 0) {
+                head_ += capacity_;
             }
         }
 

@@ -77,43 +77,27 @@ namespace zlpanel {
 
             const auto vk = hn::Set(d, k);
             const auto vb = hn::Set(d, b);
-            const bool has_delta = !delta_dB.empty();
             size_t i = 0;
-            if (has_delta) {
-                for (; i + lanes <= temp_db_.size(); i += lanes) {
-                    auto v_sum = hn::Zero(d);
-                    for (const size_t on_index : on_indices) {
-                        const float* mag_ptr = dynamic_mags[on_index].data();
-                        v_sum = hn::Add(v_sum, hn::Load(d, mag_ptr + i));
-                    }
-                    const auto v_delta = hn::Load(d, delta_dB.data() + i);
-                    v_sum = hn::Add(v_sum, v_delta);
-                    hn::Store(hn::MulAdd(vk, v_sum, vb), d, temp_db_.data() + i);
+            for (; i + lanes <= temp_db_.size(); i += lanes) {
+                auto v_sum = hn::Zero(d);
+                for (const size_t on_index : on_indices) {
+                    const float* mag_ptr = dynamic_mags[on_index].data();
+                    v_sum = hn::Add(v_sum, hn::Load(d, mag_ptr + i));
                 }
-                for (; i < temp_db_.size(); ++i) {
-                    float sum = 0.0f;
-                    for (const size_t on_index : on_indices) {
-                        sum += dynamic_mags[on_index][i];
-                    }
+                if (!delta_dB.empty()) {
+                    v_sum = hn::Add(v_sum, hn::Load(d, delta_dB.data() + i));
+                }
+                hn::Store(hn::MulAdd(vk, v_sum, vb), d, temp_db_.data() + i);
+            }
+            for (; i < temp_db_.size(); ++i) {
+                float sum = 0.0f;
+                for (const size_t on_index : on_indices) {
+                    sum += dynamic_mags[on_index][i];
+                }
+                if (!delta_dB.empty()) {
                     sum += delta_dB[i];
-                    temp_db_[i] = std::fma(k, sum, b);
                 }
-            } else {
-                for (; i + lanes <= temp_db_.size(); i += lanes) {
-                    auto v_sum = hn::Zero(d);
-                    for (const size_t on_index : on_indices) {
-                        const float* mag_ptr = dynamic_mags[on_index].data();
-                        v_sum = hn::Add(v_sum, hn::Load(d, mag_ptr + i));
-                    }
-                    hn::Store(hn::MulAdd(vk, v_sum, vb), d, temp_db_.data() + i);
-                }
-                for (; i < temp_db_.size(); ++i) {
-                    float sum = 0.0f;
-                    for (const size_t on_index : on_indices) {
-                        sum += dynamic_mags[on_index][i];
-                    }
-                    temp_db_[i] = std::fma(k, sum, b);
-                }
+                temp_db_[i] = std::fma(k, sum, b);
             }
         }
 

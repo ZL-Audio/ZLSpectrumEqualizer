@@ -23,8 +23,7 @@ namespace zlpanel {
         target_dragger_(base.gui),
         float_pop_panel_(p, base, tooltip_helper),
         max_db_id_ref_(*p.parameters_NA_.getRawParameterValue(zlstate::PEQMaxDB::kID)),
-        q_slider_(base.gui, ""),
-        slope_slider_(base.gui, "") {
+        q_slider_(base.gui), slope_slider_(base.gui) {
         const auto max_db_idx = static_cast<size_t>(std::clamp(
             static_cast<int>(std::round(max_db_id_ref_.load(std::memory_order::relaxed))),
             0, static_cast<int>(zlstate::PEQMaxDB::kChoices.size() - 1)));
@@ -118,12 +117,8 @@ namespace zlpanel {
                 updateTargetAttachment(band);
             }
         }
-        if (ftype_idx_ref_) {
-            const auto ftype_idx = ftype_idx_ref_->load(std::memory_order::relaxed);
-            if (std::abs(ftype_idx - c_ftype_idx_) > .1f) {
-                c_ftype_idx_ = ftype_idx;
-                updateSlopeAttachment();
-            }
+        if (ftype_idx_ref_ && std::abs(ftype_idx_ref_->load(std::memory_order::relaxed) - c_ftype_idx_) > .1f) {
+            updateSlopeAttachment();
         }
         float_pop_panel_.repaintCallBackSlow();
         updater_.updateComponents();
@@ -138,7 +133,7 @@ namespace zlpanel {
             }
         }
         if (const auto band = base_.getSelectedBand(); band < zlp::kBandNum) {
-            draggers_[band].toFront(true);
+            draggers_[band].toFront(false);
             target_dragger_.setVisible(is_dynamic_on_[band]);
 
             target_dragger_.getLAF().setColour(base_.gui.getColourMap1(band));
@@ -154,6 +149,9 @@ namespace zlpanel {
             target_dragger_.setVisible(false);
         }
         float_pop_panel_.updateBand();
+        if (right_click_panel_.isVisible()) {
+            right_click_panel_.updateActions();
+        }
     }
 
     void DraggerPanel::updateSampleRate(const double sample_rate) {
@@ -295,20 +293,38 @@ namespace zlpanel {
 
     void DraggerPanel::updateSlopeAttachment() {
         if (slope_attach_band_ == zlp::kBandNum) {
+            ftype_idx_ref_ = nullptr;
             slope_attachment_.reset();
             return;
         }
         const auto band_s = std::to_string(slope_attach_band_);
         ftype_idx_ref_ = p_ref_.parameters_.getRawParameterValue(zlp::PFilterType::kID + band_s);
-        const auto ftype = zlp::PFilterType::convertToFilterType(c_ftype_idx_);
-        const auto slope_6_disabled = ftype == zldsp::filter::kPeak
-            || ftype == zldsp::filter::kBandPass
-            || ftype == zldsp::filter::kNotch;
+        c_ftype_idx_ = ftype_idx_ref_->load(std::memory_order::relaxed);
+        const auto slope_6_disabled = band_helper::isSlope6Disabled(static_cast<int>(c_ftype_idx_));
         slope_attachment_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
             slope_slider_, p_ref_.parameters_, zlp::POrder::kID + band_s,
             juce::NormalisableRange<double>(slope_6_disabled ? 1.0 : 0.0, 6.0, 1.0),
             updater_);
         slope_attachment_->updateComponent();
+    }
+
+    void DraggerPanel::toggleDynamic(const size_t band) {
+        const auto band_s = std::to_string(band);
+        const auto ftype = static_cast<int>(std::round(getValue(p_ref_.parameters_, zlp::PFilterType::kID + band_s)));
+        if (!band_helper::isGainFilterType(ftype)) {
+            return;
+        }
+        const auto dynamic_on = getValue(p_ref_.parameters_, zlp::PDynamicON::kID + band_s) < .5f;
+        band_helper::turnOnOffDynamic(p_ref_, base_, band, dynamic_on, max_db_);
+    }
+
+    void DraggerPanel::toggleBypass(const size_t band) {
+        auto* para = p_ref_.parameters_.getParameter(zlp::PFilterStatus::kID + std::to_string(band));
+        const auto status = static_cast<zlp::FilterStatus>(std::round(para->convertFrom0to1(para->getValue())));
+        if (status == zlp::FilterStatus::kOn || status == zlp::FilterStatus::kBypass) {
+            const auto next = status == zlp::FilterStatus::kOn ? zlp::FilterStatus::kBypass : zlp::FilterStatus::kOn;
+            updateValue(para, para->convertTo0to1(static_cast<float>(next)));
+        }
     }
 
     bool DraggerPanel::isEnterSoloTriggered(const zlgui::MouseActionType type,
@@ -378,36 +394,11 @@ namespace zlpanel {
                 }
 
                 if (base_.isToggleDynamicTriggered(action_type, event.mods)) {
-                    const auto ftype = zlp::PFilterType::convertToFilterType(
-                        getValue(p_ref_.parameters_, zlp::PFilterType::kID + std::to_string(band)));
-                    const auto gain_enabled = ftype == zldsp::filter::kPeak
-                        || ftype == zldsp::filter::kLowShelf
-                        || ftype == zldsp::filter::kHighShelf
-                        || ftype == zldsp::filter::kTiltShelf
-                        || ftype == zldsp::filter::kFlatGain;
-                    if (gain_enabled) {
-                        const auto dynamic_on = getValue(
-                            p_ref_.parameters_, zlp::PDynamicON::kID + std::to_string(band)) > .5f;
-                        updateValue(p_ref_.parameters_.getParameter(zlp::PDynamicON::kID + std::to_string(band)),
-                                    dynamic_on ? 0.f : 1.f);
-                        band_helper::turnOnOffDynamic(p_ref_, band, !dynamic_on, max_db_);
-                    }
+                    toggleDynamic(band);
                 }
 
                 if (base_.isToggleBypassTriggered(action_type, event.mods)) {
-                    auto* para = p_ref_.parameters_.getParameter(zlp::PFilterStatus::kID + std::to_string(band));
-                    const auto status = static_cast<int>(std::round(para->convertFrom0to1(para->getValue())));
-                    if (status == static_cast<int>(zlp::FilterStatus::kOn)) {
-                        para->beginChangeGesture();
-                        para->setValueNotifyingHost(
-                            para->convertTo0to1(static_cast<float>(zlp::FilterStatus::kBypass)));
-                        para->endChangeGesture();
-                    } else if (status == static_cast<int>(zlp::FilterStatus::kBypass)) {
-                        para->beginChangeGesture();
-                        para->setValueNotifyingHost(
-                            para->convertTo0to1(static_cast<float>(zlp::FilterStatus::kOn)));
-                        para->endChangeGesture();
-                    }
+                    toggleBypass(band);
                 }
 
                 if (base_.isDeleteBandTriggered(action_type, event.mods)) {
@@ -466,32 +457,11 @@ namespace zlpanel {
                 }
 
                 if (base_.isToggleDynamicTriggered(action_type, event.mods)) {
-                    const auto ftype = zlp::PFilterType::convertToFilterType(
-                        getValue(p_ref_.parameters_, zlp::PFilterType::kID + std::to_string(band)));
-                    const auto gain_enabled = ftype == zldsp::filter::kPeak
-                        || ftype == zldsp::filter::kLowShelf
-                        || ftype == zldsp::filter::kHighShelf
-                        || ftype == zldsp::filter::kTiltShelf
-                        || ftype == zldsp::filter::kFlatGain;
-                    if (gain_enabled) {
-                        const auto dynamic_on = getValue(
-                            p_ref_.parameters_, zlp::PDynamicON::kID + std::to_string(band)) > .5f;
-                        updateValue(p_ref_.parameters_.getParameter(zlp::PDynamicON::kID + std::to_string(band)),
-                                    dynamic_on ? 0.f : 1.f);
-                        band_helper::turnOnOffDynamic(p_ref_, band, !dynamic_on, max_db_);
-                    }
+                    toggleDynamic(band);
                 }
 
                 if (base_.isToggleBypassTriggered(action_type, event.mods)) {
-                    const auto status = static_cast<int>(std::round(
-                        getValue(p_ref_.parameters_, zlp::PFilterStatus::kID + std::to_string(band))));
-                    if (status == static_cast<int>(zlp::FilterStatus::kOn)) {
-                        updateValue(p_ref_.parameters_.getParameter(zlp::PFilterStatus::kID + std::to_string(band)),
-                                    static_cast<float>(zlp::FilterStatus::kBypass));
-                    } else if (status == static_cast<int>(zlp::FilterStatus::kBypass)) {
-                        updateValue(p_ref_.parameters_.getParameter(zlp::PFilterStatus::kID + std::to_string(band)),
-                                    static_cast<float>(zlp::FilterStatus::kOn));
-                    }
+                    toggleBypass(band);
                 }
 
                 if (base_.isDeleteBandTriggered(action_type, event.mods)) {
@@ -526,19 +496,26 @@ namespace zlpanel {
     }
 
     void DraggerPanel::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) {
-        if (event.originalComponent != &mouse_event_panel_) {
-            const auto band = base_.getSelectedBand();
-            if (band < zlp::kBandNum
-                && filter_types_[band] == zldsp::filter::kFlatGain
-                && (event.originalComponent == &draggers_[band].getButton()
-                    || event.originalComponent == &target_dragger_.getButton())) {
-                return;
+        if (event.originalComponent == &mouse_event_panel_ || !ftype_idx_ref_) {
+            return;
+        }
+        // The wheel edits the hovered band, which may differ from the selection.
+        if (std::abs(ftype_idx_ref_->load(std::memory_order::relaxed) - c_ftype_idx_) > .1f) {
+            updateSlopeAttachment();
+        }
+        if (!band_helper::isSlopeEnabled(c_ftype_idx_)) {
+            return;
+        }
+        if (slope_attachment_) {
+            slope_attachment_->updateComponent();
+        }
+        if (event.mods.isCommandDown()) {
+            slope_slider_.mouseWheelMove(event, wheel);
+        } else if (slope_slider_.getValue() > .5) {
+            if (q_attachment_) {
+                q_attachment_->updateComponent();
             }
-            if (event.mods.isCommandDown()) {
-                slope_slider_.mouseWheelMove(event, wheel);
-            } else {
-                q_slider_.mouseWheelMove(event, wheel);
-            }
+            q_slider_.mouseWheelMove(event, wheel);
         }
     }
 

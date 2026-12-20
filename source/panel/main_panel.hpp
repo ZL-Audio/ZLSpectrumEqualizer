@@ -11,6 +11,8 @@
 
 #include "../state/ui_state.hpp"
 
+#include "../gui/tooltip/tooltip_look_and_feel.hpp"
+#include "../gui/tooltip/tooltip_window.hpp"
 #include "control_panel/control_panel.hpp"
 #include "curve_panel/curve_panel.hpp"
 #include "preset_browser/preset_browser.hpp"

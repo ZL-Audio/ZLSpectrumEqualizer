@@ -22,6 +22,10 @@ namespace zldsp::filter {
 
         void prepare(const size_t fft_size) {
             states_.resize(fft_size);
+            reset();
+        }
+
+        void reset() noexcept {
             std::ranges::fill(states_, static_cast<FloatType>(0));
         }
 

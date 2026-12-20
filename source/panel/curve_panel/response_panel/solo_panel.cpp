@@ -11,16 +11,13 @@
 
 namespace zlpanel {
     SoloPanel::SoloPanel(PluginProcessor& p, zlgui::UIState& base) :
-        p_ref_(p),
-        base_(base) {
+        p_ref_(p), base_(base) {
         base_.setSoloWholeIdx(2 * zlp::kBandNum);
-        p_ref_.getController().setSoloWholeIdx(2 * zlp::kBandNum);
         base_.getSoloWholeIdxTree().addListener(this);
         setInterceptsMouseClicks(false, false);
     }
 
     SoloPanel::~SoloPanel() {
-        base_.setSoloWholeIdx(2 * zlp::kBandNum);
         p_ref_.getController().setSoloWholeIdx(2 * zlp::kBandNum);
         base_.getSoloWholeIdxTree().removeListener(this);
     }

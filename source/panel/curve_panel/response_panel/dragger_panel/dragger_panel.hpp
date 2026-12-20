@@ -11,6 +11,11 @@
 
 #include "../../../../state/ui_state.hpp"
 
+#include "../../../../gui/attachment/component_updater.hpp"
+#include "../../../../gui/attachment/slider_attachment.hpp"
+#include "../../../../gui/dragger/dragger_attachment.hpp"
+#include "../../../../gui/dragger/dragger_component.hpp"
+#include "../../../../gui/slider/extra_slider/snapping_slider.hpp"
 #include "mouse_event_panel.hpp"
 #include "../scale_panel/scale_panel.hpp"
 #include "float_pop_panel.hpp"
@@ -124,13 +129,13 @@ namespace zlpanel {
         bool solo_gain_drag_active_{false};
         bool exit_solo_on_mouse_up_{false};
 
-        zlgui::slider::SnappingSlider q_slider_;
+        zlgui::slider::SnappingSlider<true> q_slider_;
         std::unique_ptr<zlgui::attachment::SliderAttachment<true>> q_attachment_;
 
         size_t slope_attach_band_{zlp::kBandNum};
         std::atomic<float>* ftype_idx_ref_{};
         float c_ftype_idx_{-1.f};
-        zlgui::slider::SnappingSlider slope_slider_;
+        zlgui::slider::SnappingSlider<true> slope_slider_;
         std::unique_ptr<zlgui::attachment::SliderAttachment<true>> slope_attachment_;
 
         juce::LassoComponent<size_t> lasso_component_;
@@ -144,6 +149,10 @@ namespace zlpanel {
         void updateTargetAttachment(size_t band);
 
         void updateSlopeAttachment();
+
+        void toggleDynamic(size_t band);
+
+        void toggleBypass(size_t band);
 
         bool isEnterSoloTriggered(zlgui::MouseActionType type, const juce::ModifierKeys& mods) const;
 

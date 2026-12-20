@@ -14,7 +14,6 @@
 #include "PluginProcessor.hpp"
 
 #include "panel/main_panel.hpp"
-#include "gui/gui.hpp"
 #include "state/state.hpp"
 
 //==============================================================================
@@ -70,8 +69,6 @@ private:
     void schedulePropertySave();
 
     void flushPendingPropertySave();
-
-    static zlstate::Property& initProperty(PluginProcessor& p);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginEditor)
 };

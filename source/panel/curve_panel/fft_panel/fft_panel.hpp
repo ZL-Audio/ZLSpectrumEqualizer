@@ -12,7 +12,6 @@
 #include "../../../state/ui_state.hpp"
 
 #include "../../../PluginProcessor.hpp"
-#include "../../../gui/gui.hpp"
 #include "../../helper/helper.hpp"
 #include "../../multilingual/tooltip_helper.hpp"
 #include "../../../dsp/analyzer/fft_analyzer/fft_analyzer_receiver.hpp"
@@ -66,17 +65,17 @@ namespace zlpanel {
         float c_fft_range_db_{0.f};
 
         std::atomic<float> &fft_speed_idx_ref_;
-        [[maybe_unused]] int fft_speed_idx_{zlstate::PFFTSpeed::kDefaultI};
+        int fft_speed_idx_{zlstate::PFFTSpeed::kDefaultI};
 
         std::atomic<float> &fft_tilt_idx_ref_;
-        [[maybe_unused]] int fft_tilt_idx_{zlstate::PFFTTilt::kDefaultI};
+        int fft_tilt_idx_{zlstate::PFFTTilt::kDefaultI};
 
         std::atomic<float> &fft_smooth_oct_value_idx_ref_;
         std::atomic<float> &fft_smooth_erb_value_idx_ref_;
         std::atomic<float> &fft_smooth_type_idx_ref_;
-        [[maybe_unused]] int fft_smooth_oct_value_idx_{-1};
-        [[maybe_unused]] int fft_smooth_erb_value_idx_{-1};
-        [[maybe_unused]] int fft_smooth_type_idx_{-1};
+        int fft_smooth_oct_value_idx_{-1};
+        int fft_smooth_erb_value_idx_{-1};
+        int fft_smooth_type_idx_{-1};
 
         bool skip_next_repaint_{false};
 
@@ -84,18 +83,18 @@ namespace zlpanel {
         std::vector<float> frequencies_{};
         std::array<float, kInterSize + 2> inter_xs_{}, inter_ys_{};
         std::unique_ptr<zldsp::interpolation::SeqMakima<float>> inter_;
-        std::array<zlchore::thread::TriBuffer<juce::Path>, kNumSources> paths_;
+        std::array<TriBuffer<juce::Path>, kNumSources> paths_;
 
-        [[maybe_unused]] double c_sample_rate_{0.0};
+        double c_sample_rate_{0.0};
         bool c_high_quality_{false};
-        [[maybe_unused]] int history_size_{0};
-        [[maybe_unused]] size_t num_point_{0};
+        int history_size_{0};
+        size_t num_point_{0};
 
         std::atomic<float> width_{0.f}, height_{0.f};
         std::atomic<float> font_size_{0.1f};
-        [[maybe_unused]] float c_width_{0.f};
-        [[maybe_unused]] float c_height_{0.f};
-        [[maybe_unused]] float y_k_{0.f}, y_b_{0.f};
+        float c_width_{0.f};
+        float c_height_{0.f};
+        float y_k_{0.f}, y_b_{0.f};
         zlchore::thread::Notifier to_update_xs_para_{true};
         zlchore::thread::Notifier to_update_ys_para_{true};
 
@@ -124,7 +123,7 @@ namespace zlpanel {
         std::array<float, kNumResolutions> noise_power_scales_{};
 
         zldsp::vector::aligned_vector<float> current_ps_{}, coll_ps_{};
-        zlchore::thread::TriBuffer<juce::ColourGradient> gradient_;
+        TriBuffer<juce::ColourGradient> gradient_;
         juce::Colour collision_colour_;
 
         void runFFT(const juce::Thread& thread, MeterDisplayPanel* meter_panel);

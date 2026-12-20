@@ -10,6 +10,8 @@
 #include "output_panel.hpp"
 #include "BinaryData.h"
 
+#include <cmath>
+
 namespace zlpanel {
     OutputPanel::OutputPanel(PluginProcessor& p, zlgui::UIState& base,
                              const multilingual::TooltipHelper& tooltip_helper) :
@@ -19,11 +21,11 @@ namespace zlpanel {
         gain_label_("", "GAIN"),
         scale_label_("", "SCALE"),
         gain_slider_("", base_.gui,
-                     tooltip_helper.getToolTipText(multilingual::kOutputGain), 1.25f),
+                     tooltip_helper.getToolTipText(multilingual::kOutputGain), 1.f),
         gain_attach_(gain_slider_.getSlider1(), p.parameters_,
                      zlp::POutputGain::kID, updater_),
         scale_slider_("", base.gui,
-                      tooltip_helper.getToolTipText(multilingual::kGainScale), 1.25f),
+                      tooltip_helper.getToolTipText(multilingual::kGainScale), 1.f),
         scale_attach_(scale_slider_.getSlider1(), p.parameters_,
                       zlp::PGainScale::kID, updater_),
         sgc_button_(base.gui,
@@ -34,35 +36,13 @@ namespace zlpanel {
         lm_button_(base.gui,
                    juce::Drawable::createFromImageData(BinaryData::dline_l_svg, BinaryData::dline_l_svgSize),
                    true, tooltip_helper.getToolTipText(multilingual::kLoudnessGC)),
-        stereo_box_([]() -> std::vector<std::unique_ptr<juce::Drawable>> {
-            std::vector<std::unique_ptr<juce::Drawable>> icons;
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::stereo_svg, BinaryData::stereo_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::left_svg, BinaryData::left_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::right_svg, BinaryData::right_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::mid_svg, BinaryData::mid_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::side_svg, BinaryData::side_svgSize));
-            return icons;
-        }(), base.gui, tooltip_helper.getToolTipText(multilingual::kBandStereoMode),
+        stereo_box_(combobox_helper::makeStereoIcons(), base.gui,
+                    tooltip_helper.getToolTipText(multilingual::kBandStereoMode),
                     {"Stereo", "Left", "Right", "Mid", "Side"}),
+        mono_icon_(*base.mono_icon, juce::BoundsToEnclose::contentBounds),
         stereo_attach_(stereo_box_.getBox(), p.parameters_,
                        zlp::POutputStereo::kID, updater_) {
         juce::ignoreUnused(p_ref_, base_, tooltip_helper);
-
-        lm_button_.getButton().onClick = [this]() {
-            if (lm_button_.getToggleState()) {
-                p_ref_.getController().setLoudnessMatchON(true);
-            } else {
-                p_ref_.getController().setLoudnessMatchON(false);
-                const auto c_diff = static_cast<float>(p_ref_.getController().getLUFSMatcherDiff());
-                auto* output_gain_para = p_ref_.parameters_.getParameter(zlp::POutputGain::kID);
-                updateValue(output_gain_para, output_gain_para->convertTo0to1(-c_diff));
-            }
-        };
 
         control_background_.setBufferedToImage(true);
         addAndMakeVisible(control_background_);
@@ -71,41 +51,55 @@ namespace zlpanel {
 
         gain_label_.setLookAndFeel(&name_laf_);
         gain_label_.setJustificationType(juce::Justification::centred);
-        gain_label_.setBufferedToImage(true);
         addAndMakeVisible(gain_label_);
 
         scale_label_.setLookAndFeel(&name_laf_);
         scale_label_.setJustificationType(juce::Justification::centred);
-        scale_label_.setBufferedToImage(true);
         addAndMakeVisible(scale_label_);
 
         gain_slider_.setComponentID(zlp::POutputGain::kID);
-        gain_slider_.setBufferedToImage(true);
+        if (base_.gui.getValueStyle() == zlgui::ValueStyle::kNormal) {
+            gain_slider_.setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {2, 2, 1, 0, 1, 0}});
+        } else {
+            gain_slider_.setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {1, 1, 0, 0, 1, 0}});
+        }
         addAndMakeVisible(gain_slider_);
 
         scale_slider_.setComponentID(zlp::PGainScale::kID);
-        scale_slider_.setBufferedToImage(true);
         addAndMakeVisible(scale_slider_);
+
+        lm_button_.getButton().onClick = [this]() {
+            if (lm_button_.getToggleState()) {
+                p_ref_.getController().setLoudnessMatchON(true);
+            } else if (p_ref_.getController().getLoudnessMatchON()) {
+                const auto c_diff = static_cast<float>(p_ref_.getController().getLUFSMatcherDiff());
+                p_ref_.getController().setLoudnessMatchON(false);
+                if (!std::isfinite(c_diff)) {
+                    return;
+                }
+                auto* output_gain_para = p_ref_.parameters_.getParameter(zlp::POutputGain::kID);
+                updateValue(output_gain_para, output_gain_para->convertTo0to1(-c_diff));
+            }
+        };
 
         for (auto& b : {&sgc_button_, &lm_button_}) {
             b->setImageAlpha(.5f, .75f, 1.f, 1.f);
-            b->setBufferedToImage(true);
             addAndMakeVisible(b);
         }
 
         stereo_box_.setComponentID(zlp::POutputStereo::kID);
         stereo_box_.getLAF().setOption(juce::PopupMenu::Options().withPreferredPopupDirection(
             juce::PopupMenu::Options::PopupDirection::downwards));
-        stereo_box_.setBufferedToImage(true);
         addAndMakeVisible(stereo_box_);
+        addChildComponent(mono_icon_);
 
         base_.setPanelProperty(zlgui::PanelSettingIdx::kOutputPanel, 0.);
         base_.getPanelValueTree().addListener(this);
     }
 
     OutputPanel::~OutputPanel() {
-        p_ref_.getController().setLoudnessMatchON(false);
         base_.getPanelValueTree().removeListener(this);
+        p_ref_.getController().setLoudnessMatchON(false);
     }
 
     int OutputPanel::getIdealWidth() const {
@@ -135,14 +129,14 @@ namespace zlpanel {
         bound.reduce(2 * padding, padding);
         {
             auto t_bound = bound.removeFromTop(button_height);
-            gain_label_.setBounds(t_bound.removeFromLeft(slider_width));
-            scale_label_.setBounds(t_bound.removeFromRight(slider_width));
+            gain_label_.setBounds(t_bound.removeFromRight(slider_width));
+            scale_label_.setBounds(t_bound.removeFromLeft(slider_width));
         }
         bound.removeFromTop(padding);
         {
             auto t_bound = bound.removeFromTop(slider_width);
-            gain_slider_.setBounds(t_bound.removeFromLeft(slider_width));
-            scale_slider_.setBounds(t_bound.removeFromRight(slider_width));
+            gain_slider_.setBounds(t_bound.removeFromRight(slider_width));
+            scale_slider_.setBounds(t_bound.removeFromLeft(slider_width));
         }
         bound.removeFromTop(padding);
         {
@@ -159,6 +153,7 @@ namespace zlpanel {
 
             stereo_box_.getLAF().setIconSize(static_cast<float>(stereo_box_bound.getHeight()));
             stereo_box_.setBounds(stereo_box_bound.expanded(padding, 0));
+            mono_icon_.setTransformToFit(stereo_box_.getBounds().toFloat(), juce::RectanglePlacement::centred);
         }
 
         const auto dragging_distance = getSliderDraggingDistance(font_size);
@@ -168,6 +163,10 @@ namespace zlpanel {
 
     void OutputPanel::repaintCallBackSlow() {
         updater_.updateComponents();
+        const auto lm_on = p_ref_.getController().getLoudnessMatchON();
+        if (lm_button_.getToggleState() != lm_on) {
+            lm_button_.getButton().setToggleState(lm_on, juce::dontSendNotification);
+        }
     }
 
     void OutputPanel::valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier& property) {

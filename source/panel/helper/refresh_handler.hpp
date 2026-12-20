@@ -125,7 +125,7 @@ namespace zlpanel {
             // keep estimates near an integer on the same divider
             const auto ratio = 1.0 / average_vblank_period_ / target_refresh_rate_;
             const auto candidate = std::max<size_t>(1, static_cast<size_t>(
-                                                        std::floor(ratio + kDivisorSnapTolerance)));
+                                                       std::floor(ratio + kDivisorSnapTolerance)));
             if (first_interval) {
                 vblank_count_per_tick_ = candidate;
             }

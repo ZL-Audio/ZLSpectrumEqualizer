@@ -38,7 +38,6 @@ namespace zlpanel {
         setInterceptsMouseClicks(true, true);
         base_.setPanelProperty(zlgui::PanelSettingIdx::kUISettingPanel, false);
 
-        background_.setAlpha(.9f);
         background_.setBufferedToImage(true);
         addAndMakeVisible(background_);
         version_text_laf_.setFontScale(1.25f);
@@ -46,14 +45,12 @@ namespace zlpanel {
         version_text_.setLookAndFeel(&version_text_laf_);
         version_text_.setAlpha(.5f);
         version_text_.setInterceptsMouseClicks(false, false);
-        version_text_.setBufferedToImage(true);
         addAndMakeVisible(version_text_);
         addAndMakeVisible(tab_bar_);
         addAndMakeVisible(view_port_);
 
         for (auto* button : {&save_button_, &reset_button_, &close_button_, &folder_open_button_}) {
             button->setImageAlpha(.55f, 1.f);
-            button->setBufferedToImage(true);
             addAndMakeVisible(button);
         }
         save_button_.getButton().onClick = [this]() {
@@ -167,7 +164,7 @@ namespace zlpanel {
         }
         case kCreditP: {
             panel = &credit_panel_;
-            ideal_height = credit_panel_.getIdeatlHeight();
+            ideal_height = credit_panel_.getIdealHeight();
             break;
         }
         }

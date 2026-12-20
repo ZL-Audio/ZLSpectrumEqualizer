@@ -12,10 +12,9 @@
 #include "../../state/ui_state.hpp"
 
 #include "../../PluginProcessor.hpp"
-#include "../../gui/gui.hpp"
+#include "../../gui/label/name_look_and_feel.hpp"
 #include "../helper/helper.hpp"
 #include "../multilingual/tooltip_helper.hpp"
-
 #include "../background/panel_background.hpp"
 
 namespace zlpanel {

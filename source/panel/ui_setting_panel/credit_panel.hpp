@@ -12,7 +12,6 @@
 #include "../../state/ui_state.hpp"
 
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "../../gui/gui.hpp"
 
 namespace zlpanel {
     class CreditPanel final : public juce::Component {
@@ -21,21 +20,27 @@ namespace zlpanel {
 
         void paint(juce::Graphics& g) override;
 
-        int getIdeatlHeight() const;
+        int getIdealHeight() const;
 
     private:
         zlgui::UIState& base_;
 
         static constexpr auto kText =
-            "ZL Spectrum Equalizer is Free and Open-source. ZL Spectrum Equalizer is licensed under AGPLv3, except for the logo of ZL Audio and the logo of ZL Spectrum Equalizer. You can obtain the corresponding source code at https://github.com/ZL-Audio/ZLSpectrumEqualizer or https://gitee.com/ZL-Audio/ZLSpectrumEqualizer.\n\n"
+            u8"ZL Spectrum Equalizer is Free and Open-source. ZL Spectrum Equalizer is licensed under AGPLv3, except for the logo of ZL Audio and the logo of ZL Spectrum Equalizer. You can obtain the corresponding source code at https://github.com/ZL-Audio/ZLSpectrumEqualizer or https://gitee.com/ZL-Audio/ZLSpectrumEqualizer.\n\n"
             "Copyright (c) 2025-2026 [zsliu98](https://github.com/zsliu98)\n\n"
+            "[ZLGUI](https://github.com/ZL-Audio/ZLGUI) by ZL Audio\n\n"
             "JUCE framework from [JUCE](https://github.com/juce-framework/JUCE)\n\n"
             "JUCE template from [pamplejuce](https://github.com/sudara/pamplejuce)\n\n"
             "[Highway](https://github.com/google/highway) by [Google](https://github.com/google)\n\n"
             "[Material Symbols](https://github.com/google/material-design-icons) by [Google](https://github.com/google)\n\n"
             "[inter](https://github.com/rsms/inter) by [The Inter Project Authors](https://github.com/rsms/inter)\n\n"
+            "Darabundit, Champ C., and Jonathan S. Abel. Conformal Maps for the Discretization of Analog Filters Near the Nyquist Limit. DAFx. (2021).\n\n"
             "Yuriy Ivantsov. On the ideal bilinear and biquadratic digital filter. (2025).\n\n"
+            "Tom\u00e1s Oliveira e Silva. Rational Orthonormal Functions on the Unit Circle and on the Imaginary Axis, with Applications in System Identification. (1999).\n\n"
+            "Martin Vicanek. Matched One-Pole Digital Shelving Filters. (2019).\n\n"
+            "Martin Vicanek. Matched Second Order Digital Filters. (2016).\n\n"
             "Nigel Redmon. Cascading filters. (2016).\n\n"
+            "Aaron Wishnick. Time-Varying Filters for Musical Applications. DAFx. (2014).\n\n"
             "Cleve Moler. Makima Piecewise Cubic Interpolation. MathWorks Blogs. (2019).";
 
         [[nodiscard]] juce::TextLayout getTipTextLayout(const juce::String& text,

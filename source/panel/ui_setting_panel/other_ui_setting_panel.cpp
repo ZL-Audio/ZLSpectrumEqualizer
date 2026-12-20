@@ -13,6 +13,8 @@ namespace zlpanel {
     OtherUISettingPanel::OtherUISettingPanel(PluginProcessor& p, zlgui::UIState& base) :
         p_ref_(p),
         base_(base), name_laf_(base.gui),
+        ui_style_box_(zlstate::PUIStyle::kChoices, base.gui),
+        value_style_box_(zlstate::PValueStyle::kChoices, base.gui),
         refresh_rate_box_(zlstate::PTargetRefreshSpeed::kChoices, base.gui),
         fft_quality_box_(zlstate::PFFTQuality::kChoices, base.gui),
         fft_tilt_slider_("Tilt", base.gui),
@@ -30,6 +32,18 @@ namespace zlpanel {
         window_size_fix_box_(zlstate::PWindowSizeFix::kChoices, base.gui) {
         juce::ignoreUnused(p_ref_);
         name_laf_.setFontScale(zlgui::kFontHuge);
+
+        ui_style_label_.setText("UI Style", juce::dontSendNotification);
+        ui_style_label_.setJustificationType(juce::Justification::centredRight);
+        ui_style_label_.setLookAndFeel(&name_laf_);
+        addAndMakeVisible(ui_style_label_);
+        addAndMakeVisible(ui_style_box_);
+
+        value_style_label_.setText("Value Style", juce::dontSendNotification);
+        value_style_label_.setJustificationType(juce::Justification::centredRight);
+        value_style_label_.setLookAndFeel(&name_laf_);
+        addAndMakeVisible(value_style_label_);
+        addAndMakeVisible(value_style_box_);
 
         refresh_rate_label_.setText("Refresh Rate", juce::dontSendNotification);
         refresh_rate_label_.setJustificationType(juce::Justification::centredRight);
@@ -83,8 +97,9 @@ namespace zlpanel {
         addAndMakeVisible(font_label_);
         font_mode_box_.getBox().addListener(this);
         addAndMakeVisible(font_mode_box_);
-        font_scale_slider_.getSlider().setNormalisableRange(juce::NormalisableRange<double>(0.5, 1.0, .01));
-        font_scale_slider_.getSlider().setDoubleClickReturnValue(true, 0.9);
+        font_scale_slider_.getSlider().setNormalisableRange(
+            juce::NormalisableRange<double>(.5, zlstate::PFontScale::kMaxV, .01));
+        font_scale_slider_.getSlider().setDoubleClickReturnValue(true, zlstate::PFontScale::kDefaultV);
         addAndMakeVisible(font_scale_slider_);
         static_font_size_slider_.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(static_font_size_slider_);
@@ -111,6 +126,8 @@ namespace zlpanel {
     }
 
     void OtherUISettingPanel::loadSetting() {
+        ui_style_box_.getBox().setSelectedItemIndex(static_cast<int>(base_.gui.getUIStyle()));
+        value_style_box_.getBox().setSelectedItemIndex(static_cast<int>(base_.gui.getValueStyle()));
         refresh_rate_box_.getBox().setSelectedItemIndex(static_cast<int>(base_.getRefreshRateID()));
         fft_quality_box_.getBox().setSelectedItemIndex(static_cast<int>(base_.getFFTQuality()));
         fft_tilt_slider_.getSlider().setValue(static_cast<double>(base_.getFFTExtraTilt()));
@@ -130,6 +147,8 @@ namespace zlpanel {
     }
 
     void OtherUISettingPanel::saveSetting() {
+        base_.gui.setUIStyle(static_cast<zlgui::UIStyle>(ui_style_box_.getBox().getSelectedItemIndex()));
+        base_.gui.setValueStyle(static_cast<zlgui::ValueStyle>(value_style_box_.getBox().getSelectedItemIndex()));
         base_.setRefreshRateID(static_cast<size_t>(refresh_rate_box_.getBox().getSelectedItemIndex()));
         base_.setFFTQuality(static_cast<size_t>(fft_quality_box_.getBox().getSelectedItemIndex()));
         base_.setFFTExtraTilt(static_cast<float>(fft_tilt_slider_.getSlider().getValue()));
@@ -149,26 +168,33 @@ namespace zlpanel {
     }
 
     void OtherUISettingPanel::resetSetting() {
-        refresh_rate_box_.getBox().setSelectedItemIndex(zlstate::PTargetRefreshSpeed::kDefaultI);
-        fft_quality_box_.getBox().setSelectedItemIndex(zlstate::PFFTQuality::kDefaultI);
-        combobox_alignment_box_.getBox().setSelectedItemIndex(zlstate::PComboboxAlignment::kDefaultI);
-        tooltip_box_.getBox().setSelectedItemIndex(zlstate::PTooltipLang::kDefaultI);
-        font_mode_box_.getBox().setSelectedItemIndex(zlstate::PFontMode::kDefaultI, juce::sendNotificationSync);
-        window_size_fix_box_.getBox().setSelectedItemIndex(zlstate::PWindowSizeFix::kDefaultI);
-        for (auto* slider : {&fft_tilt_slider_, &fft_speed_slider_, &single_curve_slider_, &sum_curve_slider_,
-                             &font_scale_slider_, &static_font_size_slider_,
-                             &curve_db0_slider_, &curve_db1_slider_, &curve_db2_slider_}) {
-            slider->getSlider().setValue(slider->getSlider().getDoubleClickReturnValue());
-        }
-        comboBoxChanged(&font_mode_box_.getBox());
-        saveSetting();
+        base_.gui.setUIStyle(static_cast<zlgui::UIStyle>(zlstate::PUIStyle::kDefaultI));
+        base_.gui.setValueStyle(static_cast<zlgui::ValueStyle>(zlstate::PValueStyle::kDefaultI));
+        base_.setRefreshRateID(zlstate::PTargetRefreshSpeed::kDefaultI);
+        base_.setFFTQuality(zlstate::PFFTQuality::kDefaultI);
+        base_.setFFTExtraTilt(zlstate::PFFTExtraTilt::kDefaultV);
+        base_.setFFTExtraSpeed(zlstate::PFFTExtraSpeed::kDefaultV);
+        base_.gui.setComboboxAlignment(zlstate::PComboboxAlignment::kDefaultI);
+        base_.setSingleEQCurveThickness(zlstate::PSingleEQCurveThickness::kDefaultV);
+        base_.setSumEQCurveThickness(zlstate::PSumEQCurveThickness::kDefaultV);
+        base_.gui.setTooltipLandID(zlstate::PTooltipLang::kDefaultI);
+        base_.gui.setFontMode(zlstate::PFontMode::kDefaultI);
+        base_.gui.setFontScale(zlstate::PFontScale::kDefaultV);
+        // the slider range may exclude the default font size
+        base_.gui.setStaticFontSize(zlstate::PStaticFontSize::kDefaultV);
+        base_.setCurveDBScales({zlstate::PCurveDBScale0::kDefaultV,
+                                zlstate::PCurveDBScale1::kDefaultV,
+                                zlstate::PCurveDBScale2::kDefaultV});
+        base_.setWindowSizeFix(zlstate::PWindowSizeFix::kDefaultI != 0);
+        base_.saveToAPVTS();
+        loadSetting();
     }
 
     int OtherUISettingPanel::getIdealHeight() const {
         const auto padding = juce::roundToInt(base_.gui.getFontSize() * kPaddingScale * 3.f);
         const auto slider_height = juce::roundToInt(base_.gui.getFontSize() * kSliderHeightScale);
 
-        return 10 * padding + 9 * slider_height;
+        return 12 * padding + 11 * slider_height;
     }
 
     void OtherUISettingPanel::resized() {
@@ -177,6 +203,20 @@ namespace zlpanel {
         const auto slider_height = juce::roundToInt(base_.gui.getFontSize() * kSliderHeightScale);
 
         auto bound = getLocalBounds();
+        {
+            bound.removeFromTop(padding);
+            auto local_bound = bound.removeFromTop(slider_height);
+            ui_style_label_.setBounds(local_bound.removeFromLeft(slider_width * 2));
+            local_bound.removeFromLeft(padding);
+            ui_style_box_.setBounds(local_bound.removeFromLeft(slider_width).reduced(0, padding / 3));
+        }
+        {
+            bound.removeFromTop(padding);
+            auto local_bound = bound.removeFromTop(slider_height);
+            value_style_label_.setBounds(local_bound.removeFromLeft(slider_width * 2));
+            local_bound.removeFromLeft(padding);
+            value_style_box_.setBounds(local_bound.removeFromLeft(slider_width).reduced(0, padding / 3));
+        }
         {
             bound.removeFromTop(padding);
             auto local_bound = bound.removeFromTop(slider_height);
@@ -239,7 +279,8 @@ namespace zlpanel {
                 return;
             }
             static_font_size_slider_.setVisible(true);
-            const auto max_font_size = std::floor(static_cast<float>(parent_width_) * kFontSizeOverWidth);
+            const auto max_font_size = std::floor(static_cast<float>(parent_width_) * kFontSizeOverWidth
+                                                  * zlstate::PFontScale::kMaxV);
             const auto min_font_size = std::ceil(static_cast<float>(parent_width_) * kFontSizeOverWidth * .25f);
             static_font_size_slider_.getSlider().setNormalisableRange(juce::NormalisableRange<double>(
                 min_font_size, max_font_size, 0.01));

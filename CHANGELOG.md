@@ -4,6 +4,28 @@ LICENSE and CODE are available at [https://github.com/ZL-Audio/ZLSpectrumEqualiz
 
 # Changelog
 
+## Unreleased
+
+### Sound and routing
+
+- Update filter matching near Nyquist and the shape of higher-order peak filters. Existing sessions using these filters may sound different.
+- Process Mid/Side bands before Left/Right bands, including in delta mode. This prevents recombination from adding signal back to a channel after a cut.
+- On mono inputs, process all bands and the output in mono and disable stereo selection and splitting. Restore saved channel choices when the input returns to stereo.
+- Default new dynamic targets to downward processing for gains near zero.
+
+### Controls and display
+
+- Add Flat and Soft control styles and Compact and Normal value displays. Flat and Compact are the defaults.
+- Keep pass scaling and spectral dynamics settings when splitting or copying bands. Clear stale delta and solo states when reusing bands.
+- Preserve automated slope and dynamics settings when switching between bands or refreshing the editor.
+- Improve navigation between bands at the same frequency, note entry, mouse wheel control during drags, and output controls.
+
+### Reliability and performance
+
+- Handle audio blocks larger than the host's reported maximum and ignore invalid loudness readings during gain matching.
+- Reset detector history when bands or input routing change. Preserve recent audio when resizing delays.
+- Stream loudness measurements and reduce redundant filter calculations and editor redraws.
+
 ## 0.1.2
 
 ### Bug Fixes

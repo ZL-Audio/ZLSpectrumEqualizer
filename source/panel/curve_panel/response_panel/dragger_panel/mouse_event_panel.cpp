@@ -112,46 +112,62 @@ namespace zlpanel {
         const auto max_db = base_.getCurveDBScale(static_cast<size_t>(std::round(
             getValue(p_ref_.parameters_NA_, zlstate::PEQMaxDB::kID))));
 
-        std::array<float, kInitIDs.size()> init_values{};
-        init_values[0] = 2.f;
-        init_values[5] = 0.f;
-        if (previous_band_ < zlp::kBandNum) {
-            init_values[2] = getValue(p_ref_.parameters_, zlp::PLRMode::kID + std::to_string(previous_band_));
-        } else {
-            init_values[2] = 0.f;
-        }
-
+        const auto lr_mode = previous_band_ < zlp::kBandNum
+            ? getValue(p_ref_.parameters_, zlp::PLRMode::kID + std::to_string(previous_band_))
+            : 0.f;
         const auto filter_type = event.position.y > height - padding
-            ? zldsp::filter::kNotch
+            ? zldsp::filter::FilterType::kNotch
             : band_helper::getInitialFilterType(freq, y_portion);
-        init_values[1] = static_cast<float>(zlp::PFilterType::convertToIdx(filter_type));
-        if (filter_type == zldsp::filter::kLowShelf
-            || filter_type == zldsp::filter::kHighShelf) {
-            init_values[5] = std::clamp(y_portion * 2.f, -1.f, 1.f) * max_db;
-        } else if (filter_type == zldsp::filter::kPeak) {
-            init_values[5] = std::clamp(y_portion, -1.f, 1.f) * max_db;
+        float gain{0.f};
+        if (filter_type == zldsp::filter::FilterType::kLowShelf
+            || filter_type == zldsp::filter::FilterType::kHighShelf) {
+            gain = std::clamp(y_portion * 2.f, -1.f, 1.f) * max_db;
+        } else if (filter_type == zldsp::filter::FilterType::kPeak) {
+            gain = std::clamp(y_portion, -1.f, 1.f) * max_db;
         }
 
-        init_values[3] = 1.f;
-        init_values[4] = freq;
-        init_values[6] = 0.707f;
-        init_values[7] = event.mods.isCommandDown() ? 1.f : 0.f;
-
-        for (size_t i = 0; i < kInitIDs.size(); ++i) {
-            auto* para = p_ref_.parameters_.getParameter(kInitIDs[i] + std::to_string(band_idx));
-            updateValue(para, para->convertTo0to1(init_values[i]));
+        const auto dynamic_on = event.mods.isCommandDown() && zldsp::filter::isGainFilter(filter_type);
+        const std::array ids{zlp::PFilterType::kID, zlp::PLRMode::kID, zlp::POrder::kID,
+                             zlp::PFreq::kID, zlp::PGain::kID, zlp::PQ::kID};
+        const std::array values{static_cast<float>(zlp::PFilterType::convertToIdx(filter_type)),
+                                lr_mode, 1.f, freq, gain, .707f};
+        const auto suffix = std::to_string(band_idx);
+        for (size_t i = 0; i < ids.size(); ++i) {
+            auto* para = p_ref_.parameters_.getParameter(ids[i] + suffix);
+            updateValue(para, para->convertTo0to1(values[i]));
         }
-        band_helper::turnOnOffDynamic(p_ref_, band_idx, init_values[7] > .5f, max_db);
+        if (dynamic_on) {
+            // reset the thresholds when reusing a band slot
+            band_helper::resetThresholds(p_ref_, suffix);
+        }
+        band_helper::turnOnOffDynamic(p_ref_, base_, band_idx, dynamic_on, max_db);
+        // enable the recycled slot only after its parameters are ready
+        auto* status = p_ref_.parameters_.getParameter(zlp::PFilterStatus::kID + suffix);
+        updateValue(status, status->convertTo0to1(static_cast<float>(zlp::FilterStatus::kOn)));
         base_.setSelectedBand(band_idx);
     }
 
     void MouseEventPanel::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) {
-        if (zlp::PFilterType::convertToFilterType(c_ftype_idx_) == zldsp::filter::kFlatGain) {
+        if (!ftype_idx_ref_) {
             return;
+        }
+        const auto ftype_idx = ftype_idx_ref_->load(std::memory_order::relaxed);
+        if (std::abs(ftype_idx - c_ftype_idx_) > .1f) {
+            c_ftype_idx_ = ftype_idx;
+            updateSlopeAttachment();
+        }
+        if (!band_helper::isSlopeEnabled(c_ftype_idx_)) {
+            return;
+        }
+        if (slope_attachment_) {
+            slope_attachment_->updateComponent();
         }
         if (event.mods.isCommandDown()) {
             slope_slider_.mouseWheelMove(event, wheel);
-        } else {
+        } else if (slope_slider_.getValue() > .5) {
+            if (q_attachment_) {
+                q_attachment_->updateComponent();
+            }
             q_slider_.mouseWheelMove(event, wheel);
         }
     }
@@ -176,6 +192,7 @@ namespace zlpanel {
                 q_slider_, p_ref_.parameters_, zlp::PQ::kID + std::to_string(band), updater_);
             q_attachment_->updateComponent();
             ftype_idx_ref_ = p_ref_.parameters_.getRawParameterValue(zlp::PFilterType::kID + std::to_string(band));
+            c_ftype_idx_ = ftype_idx_ref_->load(std::memory_order::relaxed);
         } else {
             q_attachment_.reset();
             ftype_idx_ref_ = nullptr;
@@ -195,10 +212,7 @@ namespace zlpanel {
 
     void MouseEventPanel::updateSlopeAttachment() {
         if (const auto band = base_.getSelectedBand(); band < zlp::kBandNum) {
-            const auto ftype = zlp::PFilterType::convertToFilterType(c_ftype_idx_);
-            const auto slope_6_disabled = ftype == zldsp::filter::kPeak
-                || ftype == zldsp::filter::kBandPass
-                || ftype == zldsp::filter::kNotch;
+            const auto slope_6_disabled = band_helper::isSlope6Disabled(static_cast<int>(c_ftype_idx_));
             slope_attachment_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
                 slope_slider_, p_ref_.parameters_, zlp::POrder::kID + std::to_string(band),
                 juce::NormalisableRange<double>(slope_6_disabled ? 1.0 : 0.0, 6.0, 1.0),

@@ -43,7 +43,6 @@ namespace zlpanel {
         for (auto& l : {&tilt_label_, &attack_skew_label_, &release_skew_label_, &gate_label_}) {
             l->setJustificationType(juce::Justification::centredRight);
             l->setLookAndFeel(&label_laf_);
-            l->setBufferedToImage(true);
             addAndMakeVisible(l);
         }
 
@@ -53,7 +52,6 @@ namespace zlpanel {
         gate_slider_.setComponentID(zlp::PSpecGate::kID);
         for (auto& s : {&tilt_slider_, &attack_skew_slider_, &release_skew_slider_, &gate_slider_}) {
             s->getSlider().setSliderSnapsToMousePosition(false);
-            s->setBufferedToImage(true);
             addAndMakeVisible(s);
         }
 

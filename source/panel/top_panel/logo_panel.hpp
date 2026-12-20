@@ -12,7 +12,7 @@
 #include "../../state/ui_state.hpp"
 
 #include "../../PluginProcessor.hpp"
-#include "../../gui/gui.hpp"
+#include "../../gui/drawable/tinted_drawable.hpp"
 #include "../helper/helper.hpp"
 #include "../multilingual/tooltip_helper.hpp"
 
@@ -25,7 +25,7 @@ namespace zlpanel {
 
     private:
         zlgui::UIState& base_;
-        std::unique_ptr<juce::Drawable> brand_drawable_, logo_drawable_;
+        zlgui::TintedDrawable brand_drawable_, logo_drawable_;
 
         void paint(juce::Graphics& g) override;
 

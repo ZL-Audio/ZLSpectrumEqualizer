@@ -31,23 +31,18 @@ namespace zlpanel {
                         BinaryData::external_side_svg, BinaryData::external_side_svgSize),
                     true, tooltip_helper.getToolTipText(multilingual::kExternalSideChain)),
         ext_attach_(ext_button_.getButton(), p.parameters_, zlp::PExtSide::kID, updater_) {
-        logo_panel_.setBufferedToImage(true);
         addAndMakeVisible(logo_panel_);
 
-        output_label_.setBufferedToImage(true);
         addAndMakeVisible(output_label_);
 
-        analyzer_label_.setBufferedToImage(true);
         addAndMakeVisible(analyzer_label_);
 
         addAndMakeVisible(spec_setting_label_);
 
         bypass_button_.setImageAlpha(1.f, 1.f, .5f, .75f);
-        bypass_button_.setBufferedToImage(true);
         addAndMakeVisible(bypass_button_);
 
         preset_button_.setImageAlpha(.5f, .75f);
-        preset_button_.setBufferedToImage(true);
         preset_button_.getButton().setTitle("Open preset browser");
         preset_button_.getButton().onClick = [this]() {
             const auto preset_open = static_cast<float>(base_.getPanelProperty(zlgui::PanelSettingIdx::kPresetBrowser));
@@ -62,7 +57,6 @@ namespace zlpanel {
             }
         };
         ext_button_.setImageAlpha(.5f, .75f, 1.f, 1.f);
-        ext_button_.setBufferedToImage(true);
         addAndMakeVisible(ext_button_);
 
         setInterceptsMouseClicks(false, true);
@@ -99,6 +93,14 @@ namespace zlpanel {
         return getTopPanelHeight(font_size);
     }
 
+    int TopPanel::getOutputLabelX() const {
+        const auto font_size = base_.gui.getFontSize();
+        const auto padding = getPaddingSize(font_size);
+        const auto button_size = getTopPanelHeight(font_size) - 2 * (padding / 2);
+        const auto label_right = getWidth() - padding / 2 - button_size - padding - button_size;
+        return label_right - output_label_.getIdealWidth();
+    }
+
     void TopPanel::resized() {
         const auto font_size = base_.gui.getFontSize();
         const auto padding = getPaddingSize(font_size);
@@ -124,10 +126,9 @@ namespace zlpanel {
             bound.removeFromLeft(t_width);
         }
         {
-            const auto right_pad = getWidth() - bound.getRight();
-            const auto t_width = 5 * padding + 2 * slider_width - right_pad + 2 * padding;
-            output_label_.setBounds(bound.getRight() - t_width, 0, t_width, getHeight());
-            bound.removeFromRight(t_width);
+            const auto output_x = getOutputLabelX();
+            output_label_.setBounds(output_x, 0, bound.getRight() - output_x, getHeight());
+            bound.setRight(output_x);
         }
         {
             auto t_bound = getLocalBounds();

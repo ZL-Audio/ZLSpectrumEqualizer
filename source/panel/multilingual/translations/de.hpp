@@ -41,8 +41,8 @@ namespace zlpanel::multilingual::de {
         "Regelt den relativen Band-Schwellenwert.",
         "Regelt den relativen Gesamtschwellenwert.",
         "Regelt die Kniebreite (Knee) der Dynamikbearbeitung.",
-        "Regelt die Attack-Zeit der Dynamikbearbeitung.",
-        "Regelt die Release-Zeit der Dynamikbearbeitung.",
+        "Regelt die Attack-Zeit der Dynamikbearbeitung. Entspricht grob der Zeit, in der die Verstärkung vom Grundwert zum Zielwert wechselt.",
+        "Regelt die Release-Zeit der Dynamikbearbeitung. Entspricht grob der Zeit, in der die Verstärkung vom Zielwert zum Grundwert zurückkehrt.",
         // top controls
         "Blendet das Bedienfeld für UI-Einstellungen ein/aus.",
         "Blendet den Preset-Browser ein/aus.",

@@ -12,10 +12,9 @@
 #include "../../../../state/ui_state.hpp"
 
 #include "../../../../PluginProcessor.hpp"
-#include "../../../../gui/gui.hpp"
+#include "../../../../gui/button/click_text_button/click_text_button.hpp"
 #include "../../../helper/helper.hpp"
 #include "../../../multilingual/tooltip_helper.hpp"
-
 #include "../../../background/panel_background.hpp"
 
 namespace zlpanel {
@@ -34,20 +33,9 @@ namespace zlpanel {
 
         void setSafeArea(juce::Rectangle<float> area);
 
-    private:
-        static constexpr std::array kIDs{
-            zlp::PFilterStatus::kID,
-            zlp::PFilterType::kID,
-            zlp::POrder::kID, zlp::PLRMode::kID,
-            zlp::PFreq::kID,
-            zlp::PGain::kID, zlp::PTargetGain::kID,
-            zlp::PQ::kID,
-            zlp::PDynamicON::kID,
-            zlp::PDynamicBypass::kID, zlp::PDynamicMode::kID,
-            zlp::PThresholdAbs::kID, zlp::PThresholdBand::kID, zlp::PThresholdRel::kID,
-            zlp::PKneeW::kID, zlp::PAttack::kID, zlp::PRelease::kID
-        };
+        void updateActions();
 
+    private:
         PluginProcessor& p_ref_;
         zlgui::UIState& base_;
         juce::SelectedItemSet<size_t>& items_set_;

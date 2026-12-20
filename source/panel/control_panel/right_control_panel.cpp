@@ -38,37 +38,36 @@ namespace zlpanel {
         attack_slider_("Attack", base.gui,
                        tooltip_helper.getToolTipText(multilingual::kBandDynamicAttack)),
         release_slider_("Release", base.gui,
-                        tooltip_helper.getToolTipText(multilingual::kBandDynamicRelease)),
-        label_laf_(base.gui) {
+                        tooltip_helper.getToolTipText(multilingual::kBandDynamicRelease)) {
         control_background_.setBufferedToImage(true);
         addAndMakeVisible(control_background_);
 
         bypass_button_.setImageAlpha(1.f, 1.f, .5f, .75f);
-        bypass_button_.setBufferedToImage(true);
         addAndMakeVisible(bypass_button_);
 
         delta_button_.setImageAlpha(.5f, .75f, 1.f, 1.f);
-        delta_button_.setBufferedToImage(true);
         addAndMakeVisible(delta_button_);
 
-        mode_box_.setBufferedToImage(true);
         addAndMakeVisible(mode_box_);
 
-        th_slider_abs_.setBufferedToImage(true);
-        addChildComponent(th_slider_abs_);
-        th_slider_band_.setBufferedToImage(true);
-        addChildComponent(th_slider_band_);
-        th_slider_rel_.setBufferedToImage(true);
-        addChildComponent(th_slider_rel_);
+        for (auto* s : {&th_slider_abs_, &th_slider_band_, &th_slider_rel_, &knee_slider_}) {
+            if (base_.gui.getValueStyle() == zlgui::ValueStyle::kNormal) {
+                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {2, 2, 1, 0, 1, 0}});
+            } else {
+                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {1, 1, 0, 0, 1, 0}});
+            }
+            addChildComponent(s);
+        }
+        knee_slider_.setVisible(true);
 
-        knee_slider_.setBufferedToImage(true);
-        addAndMakeVisible(knee_slider_);
-
-        attack_slider_.setBufferedToImage(true);
-        addAndMakeVisible(attack_slider_);
-
-        release_slider_.setBufferedToImage(true);
-        addAndMakeVisible(release_slider_);
+        for (auto* s : {&attack_slider_, &release_slider_}) {
+            if (base_.gui.getValueStyle() == zlgui::ValueStyle::kNormal) {
+                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {2, 2, 1, 0, 1, 0}});
+            } else {
+                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {2, 1, 0, 0, 1, 0}});
+            }
+            addAndMakeVisible(s);
+        }
     }
 
     RightControlPanel::~RightControlPanel() {
@@ -110,10 +109,6 @@ namespace zlpanel {
             temp_bound.removeFromBottom(h_padding);
             knee_slider_.setBounds(temp_bound.removeFromBottom(slider_height));
             temp_bound.removeFromBottom(2 * h_padding);
-            th_slider_abs_.setBounds(temp_bound.withBottom(temp_bound.getBottom()));
-            th_slider_band_.setBounds(temp_bound.withBottom(temp_bound.getBottom()));
-            th_slider_rel_.setBounds(temp_bound.withBottom(temp_bound.getBottom()));
-
             th_slider_abs_.setBounds(temp_bound.removeFromBottom(slider_height));
             th_slider_band_.setBounds(th_slider_abs_.getBounds());
             th_slider_rel_.setBounds(th_slider_abs_.getBounds());
@@ -158,21 +153,27 @@ namespace zlpanel {
             th_attachment_abs_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
                 th_slider_abs_.getSlider(), p_ref_.parameters_, zlp::PThresholdAbs::kID + band_s, updater_);
             th_slider_abs_.setComponentID(zlp::PThresholdAbs::kID + band_s);
+            th_slider_abs_.visibilityChanged();
             th_attachment_band_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
                 th_slider_band_.getSlider(), p_ref_.parameters_, zlp::PThresholdBand::kID + band_s, updater_);
             th_slider_band_.setComponentID(zlp::PThresholdBand::kID + band_s);
+            th_slider_band_.visibilityChanged();
             th_attachment_rel_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
                 th_slider_rel_.getSlider(), p_ref_.parameters_, zlp::PThresholdRel::kID + band_s, updater_);
             th_slider_rel_.setComponentID(zlp::PThresholdRel::kID + band_s);
+            th_slider_rel_.visibilityChanged();
             knee_attachment_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
                 knee_slider_.getSlider(), p_ref_.parameters_, zlp::PKneeW::kID + band_s, updater_);
             knee_slider_.setComponentID(zlp::PKneeW::kID + band_s);
+            knee_slider_.visibilityChanged();
             attack_attachment_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
                 attack_slider_.getSlider(), p_ref_.parameters_, zlp::PAttack::kID + band_s, updater_);
             attack_slider_.setComponentID(zlp::PAttack::kID + band_s);
+            attack_slider_.visibilityChanged();
             release_attachment_ = std::make_unique<zlgui::attachment::SliderAttachment<true>>(
                 release_slider_.getSlider(), p_ref_.parameters_, zlp::PRelease::kID + band_s, updater_);
             release_slider_.setComponentID(zlp::PRelease::kID + band_s);
+            release_slider_.visibilityChanged();
         } else {
             bypass_attachment_.reset();
             delta_attachment_.reset();

@@ -18,7 +18,6 @@ namespace zlpanel {
     class ControlPanel final : public juce::Component {
     public:
         explicit ControlPanel(PluginProcessor& p, zlgui::UIState& base,
-
                               const multilingual::TooltipHelper& tooltip_helper);
 
         ~ControlPanel() override;
@@ -37,16 +36,16 @@ namespace zlpanel {
 
         void updateSampleRate(double sample_rate);
 
+        void setMainMono(const bool mono) {
+            left_control_panel_.setMono(mono);
+        }
+
     private:
-        PluginProcessor& p_ref_;
         zlgui::UIState& base_;
 
         juce::Component mouse_event_eater_;
         LeftControlPanel left_control_panel_;
         RightControlPanel right_control_panel_;
-
-        std::atomic<float>* dynamic_on_ptr_{nullptr};
-        bool c_dynamic_on_{false};
 
         juce::Rectangle<int> mouse_center_bound_{};
         juce::Rectangle<int> mouse_full_bound_{};

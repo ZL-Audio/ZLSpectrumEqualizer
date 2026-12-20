@@ -125,9 +125,29 @@ namespace zlp {
         p_ref_.setLatencySamples(latency_.load(std::memory_order::seq_cst));
     }
 
-    void Controller::prepareBuffer() {
-        if (!to_update_.check()) {
+    void Controller::prepareBuffer(const bool main_mono, const bool side_mono, const bool external_side) {
+        const bool main_changed = main_mono != c_main_mono_;
+        const bool side_changed = external_side != is_ext_side_ || side_mono != c_side_mono_;
+        if (!to_update_.check() && !main_changed && !side_changed) {
             return;
+        }
+        if (main_changed) {
+            c_main_mono_ = main_mono;
+            to_update_lrms_.signal();
+            solo_filter_.reset();
+        }
+        if (side_changed) {
+            c_side_mono_ = side_mono;
+            is_ext_side_ = external_side;
+            // The previous auxiliary signal must not feed a new detector.
+            for (size_t chan = 2; chan < input_fifos_.size(); ++chan) {
+                std::ranges::fill(input_fifos_[chan], 0.f);
+            }
+            for (const auto band : on_bands_) {
+                if (dynamic_on_[band]) {
+                    spec_dynamic_[band].reset();
+                }
+            }
         }
         if (to_update_fft_resolution_.check()) {
             updateFFTResolution();
@@ -162,7 +182,7 @@ namespace zlp {
         if (to_update_output_gain_.check()) {
             updateOutputGain();
         }
-        output_stereo_ = a_output_stereo_.load(std::memory_order::relaxed);
+        output_stereo_ = c_main_mono_ ? FilterStereo::kStereo : a_output_stereo_.load(std::memory_order::relaxed);
         sgc_on_ = a_sgc_on_.load(std::memory_order::relaxed);
         if (sgc_on_ && to_update_sgc_on_.check()) {
             updateSGC();
@@ -174,12 +194,12 @@ namespace zlp {
         const auto solo_status_updated = to_update_solo_.check();
         if (solo_status_updated) {
             const auto solo_whole_idx = a_solo_whole_idx_.load(std::memory_order::relaxed);
-            if (solo_whole_idx == 2 * kBandNum) {
+            if (solo_whole_idx >= kBandNum || filter_status_[solo_whole_idx] == FilterStatus::kOff) {
                 c_solo_on_ = false;
             } else {
                 c_solo_on_ = true;
                 solo_filter_.reset();
-                c_solo_idx_ = solo_whole_idx % kBandNum;
+                c_solo_idx_ = solo_whole_idx;
                 updateSoloFilter<true>(getEffectiveFilterParameters(emptys_[c_solo_idx_], sample_rate_));
             }
         }
@@ -190,14 +210,13 @@ namespace zlp {
         if (to_update_solo_gain_.check()) {
             solo_gain_dsp_.setGainDecibels(a_solo_gain_db_.load(std::memory_order::relaxed));
         }
-        is_ext_side_ = a_is_ext_side_.load(std::memory_order::relaxed);
-        const auto loudness_matcher_on = a_loudness_matcher_on_.load(std::memory_order_relaxed);
-        if (loudness_matcher_on != loudness_matcher_on_) {
-            loudness_matcher_on_ = loudness_matcher_on;
-            if (loudness_matcher_on_) {
-                loudness_matcher_.reset();
-            }
+        auto match_state = loudness_match_state_.load(std::memory_order_relaxed);
+        if (match_state == LoudnessMatchState::kStarting) {
+            loudness_matcher_.reset();
+            loudness_match_state_.compare_exchange_strong(match_state, LoudnessMatchState::kOn,
+                                                          std::memory_order_release, std::memory_order_relaxed);
         }
+        loudness_matcher_on_ = match_state != LoudnessMatchState::kOff;
         editor_on_ = a_editor_on_.load(std::memory_order::relaxed);
         if (!editor_on_) {
             displayed_gain_.store(1.0, std::memory_order::relaxed);
@@ -728,6 +747,7 @@ namespace zlp {
 
         const auto v_half = hn::Set(d, 0.5f);
 
+        // Apply M/S before L/R so recombination cannot leak back into a cut channel.
         if (is_delta) {
             for (size_t i = 0; i < num_bin_effective_; i += lanes) {
                 const auto vl_dry_real = hn::Load(d, l_real_ptr + i);
@@ -745,18 +765,6 @@ namespace zlp {
                     vl_imag = hn::Mul(vl_imag, v_res);
                     vr_real = hn::Mul(vr_real, v_res);
                     vr_imag = hn::Mul(vr_imag, v_res);
-                }
-
-                if constexpr (has_l) {
-                    const auto vl_res = hn::Load(d, l_res_ptr + i);
-                    vl_real = hn::Mul(vl_real, vl_res);
-                    vl_imag = hn::Mul(vl_imag, vl_res);
-                }
-
-                if constexpr (has_r) {
-                    const auto vr_res = hn::Load(d, r_res_ptr + i);
-                    vr_real = hn::Mul(vr_real, vr_res);
-                    vr_imag = hn::Mul(vr_imag, vr_res);
                 }
 
                 if constexpr (has_m || has_s) {
@@ -781,6 +789,18 @@ namespace zlp {
                     vr_real = hn::Sub(vm_real, vs_real);
                     vl_imag = hn::Add(vm_imag, vs_imag);
                     vr_imag = hn::Sub(vm_imag, vs_imag);
+                }
+
+                if constexpr (has_l) {
+                    const auto vl_res = hn::Load(d, l_res_ptr + i);
+                    vl_real = hn::Mul(vl_real, vl_res);
+                    vl_imag = hn::Mul(vl_imag, vl_res);
+                }
+
+                if constexpr (has_r) {
+                    const auto vr_res = hn::Load(d, r_res_ptr + i);
+                    vr_real = hn::Mul(vr_real, vr_res);
+                    vr_imag = hn::Mul(vr_imag, vr_res);
                 }
 
                 hn::Store(hn::Sub(vl_real, vl_dry_real), d, l_real_ptr + i);
@@ -803,18 +823,6 @@ namespace zlp {
                     vr_imag = hn::Mul(vr_imag, v_res);
                 }
 
-                if constexpr (has_l) {
-                    const auto vl_res = hn::Load(d, l_res_ptr + i);
-                    vl_real = hn::Mul(vl_real, vl_res);
-                    vl_imag = hn::Mul(vl_imag, vl_res);
-                }
-
-                if constexpr (has_r) {
-                    const auto vr_res = hn::Load(d, r_res_ptr + i);
-                    vr_real = hn::Mul(vr_real, vr_res);
-                    vr_imag = hn::Mul(vr_imag, vr_res);
-                }
-
                 if constexpr (has_m || has_s) {
                     auto vm_real = hn::Mul(hn::Add(vl_real, vr_real), v_half);
                     auto vs_real = hn::Mul(hn::Sub(vl_real, vr_real), v_half);
@@ -837,6 +845,18 @@ namespace zlp {
                     vr_real = hn::Sub(vm_real, vs_real);
                     vl_imag = hn::Add(vm_imag, vs_imag);
                     vr_imag = hn::Sub(vm_imag, vs_imag);
+                }
+
+                if constexpr (has_l) {
+                    const auto vl_res = hn::Load(d, l_res_ptr + i);
+                    vl_real = hn::Mul(vl_real, vl_res);
+                    vl_imag = hn::Mul(vl_imag, vl_res);
+                }
+
+                if constexpr (has_r) {
+                    const auto vr_res = hn::Load(d, r_res_ptr + i);
+                    vr_real = hn::Mul(vr_real, vr_res);
+                    vr_imag = hn::Mul(vr_imag, vr_res);
                 }
 
                 hn::Store(vl_real, d, l_real_ptr + i);
@@ -867,18 +887,6 @@ namespace zlp {
                 vr_imag *= v_res;
             }
 
-            if constexpr (has_l) {
-                const auto vl_res = l_res_ptr[res_i];
-                vl_real *= vl_res;
-                vl_imag *= vl_res;
-            }
-
-            if constexpr (has_r) {
-                const auto vr_res = r_res_ptr[res_i];
-                vr_real *= vr_res;
-                vr_imag *= vr_res;
-            }
-
             if constexpr (has_m || has_s) {
                 auto vm_real = (vl_real + vr_real) * 0.5f;
                 auto vs_real = (vl_real - vr_real) * 0.5f;
@@ -901,6 +909,18 @@ namespace zlp {
                 vr_real = vm_real - vs_real;
                 vl_imag = vm_imag + vs_imag;
                 vr_imag = vm_imag - vs_imag;
+            }
+
+            if constexpr (has_l) {
+                const auto vl_res = l_res_ptr[res_i];
+                vl_real *= vl_res;
+                vl_imag *= vl_res;
+            }
+
+            if constexpr (has_r) {
+                const auto vr_res = r_res_ptr[res_i];
+                vr_real *= vr_res;
+                vr_imag *= vr_res;
             }
 
             if (is_delta) {
@@ -1179,13 +1199,22 @@ namespace zlp {
         on_bands_.clear();
         for (size_t band = 0; band < kBandNum; band++) {
             const auto filter_status = a_filter_status_[band].load(std::memory_order::relaxed);
-            if (filter_status != filter_status_[band]) {
+            const bool reset = to_reset_band_[band].check();
+            if (c_solo_on_ && c_solo_idx_ == band && (reset || filter_status == FilterStatus::kOff)) {
+                c_solo_on_ = false;
+                solo_filter_.reset();
+                solo_gain_dsp_.reset();
+            }
+            if (reset || filter_status != filter_status_[band]) {
                 filter_status_[band] = filter_status;
                 to_update_bases_[band] = true;
                 const auto lrms = static_cast<size_t>(lrms_[band]);
                 to_update_channel_static_[lrms] = true;
                 if (dynamic_on_[band]) {
                     to_update_channel_smooth_bounds_[lrms] = true;
+                    if (reset || filter_status == FilterStatus::kOn) {
+                        spec_dynamic_[band].reset();
+                    }
                 }
             }
             if (filter_status == FilterStatus::kOn) {
@@ -1212,10 +1241,14 @@ namespace zlp {
                 to_update_spec_threshold_[band].signal();
             }
 
-            const auto dynamic_on = a_dynamic_on_[band].load(std::memory_order::relaxed);
+            const bool dynamic_on = a_dynamic_on_[band].load(std::memory_order::relaxed)
+                && zldsp::filter::isGainFilter(emptys_[band].getFilterType());
             has_dynamic_bands_ |= dynamic_on;
             if (dynamic_on != dynamic_on_[band]) {
                 dynamic_on_[band] = dynamic_on;
+                if (dynamic_on) {
+                    spec_dynamic_[band].reset();
+                }
                 to_update_empty_targets_[band].signal();
                 const auto lrms = static_cast<size_t>(lrms_[band]);
                 to_update_channel_smooth_bounds_[lrms] = true;
@@ -1353,6 +1386,10 @@ namespace zlp {
             }
             to_update_bases_[band] = false;
         }
+        if (c_solo_on_ && filter_status_[c_solo_idx_] == FilterStatus::kBypass
+            && to_update_empty_bases_[c_solo_idx_].check()) {
+            updateSoloFilter<false>(getEffectiveFilterParameters(emptys_[c_solo_idx_], sample_rate_));
+        }
         if (channel_needs_update) {
             to_update_channel_data_.signal();
         }
@@ -1365,20 +1402,33 @@ namespace zlp {
             data.dynamic_bands.clear();
         }
 
-        for (const auto& band : on_bands_) {
+        // Bypassed bands can still be auditioned.
+        for (size_t band = 0; band < kBandNum; ++band) {
+            if (filter_status_[band] == FilterStatus::kOff) {
+                continue;
+            }
             auto update_channel = [&](const size_t lrms) {
                 to_update_channel_static_[lrms] = true;
                 if (dynamic_on_[band]) {
                     to_update_channel_smooth_bounds_[lrms] = true;
                 }
             };
-            const auto lrms = a_lrms_[band].load(std::memory_order::relaxed);
+            const auto lrms = c_main_mono_ ? FilterStereo::kStereo : a_lrms_[band].load(std::memory_order::relaxed);
             if (lrms != lrms_[band]) {
+                if (dynamic_on_[band]) {
+                    spec_dynamic_[band].reset();
+                }
+                if (c_solo_on_ && c_solo_idx_ == band) {
+                    solo_filter_.reset();
+                }
                 update_channel(static_cast<size_t>(lrms_[band]));
                 update_channel(static_cast<size_t>(lrms));
                 lrms_[band] = lrms;
                 to_update_channel_data_.signal();
                 to_update_sgc_on_.signal();
+            }
+            if (filter_status_[band] != FilterStatus::kOn) {
+                continue;
             }
             channel_datas_[static_cast<size_t>(lrms)].bands.emplace_back(band);
             if (dynamic_on_[band]) {
@@ -1438,6 +1488,14 @@ namespace zlp {
 
                     data.dynamic_start_idx = min_idx;
                     data.dynamic_end_idx = max_idx;
+                    if (min_idx >= max_idx) {
+                        // No dynamic frame will replace the last curve when target and base coincide.
+                        auto& buffer = tri_buffers_[chan];
+                        auto& shared = buffer.getWriter();
+                        shared.dyn_start = 0;
+                        shared.dyn_end = 0;
+                        buffer.publish();
+                    }
 
                     if (data.require_relative) {
                         min_idx = 0;

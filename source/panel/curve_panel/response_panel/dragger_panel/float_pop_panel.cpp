@@ -11,6 +11,21 @@
 #include "BinaryData.h"
 
 namespace zlpanel {
+    namespace {
+        class HalfHeightSpacerItem final : public juce::PopupMenu::CustomComponent {
+        public:
+            HalfHeightSpacerItem() :
+                CustomComponent(false) {
+                setInterceptsMouseClicks(false, false);
+            }
+
+            void getIdealSize(int& ideal_width, int& ideal_height) override {
+                getLookAndFeel().getIdealPopupMenuItemSize("", false, 0, ideal_width, ideal_height);
+                ideal_height /= 2;
+            }
+        };
+    }
+
     FloatPopPanel::FloatPopPanel(PluginProcessor& p, zlgui::UIState& base,
                                  const multilingual::TooltipHelper& tooltip_helper) :
         p_ref_(p), base_(base), updater_(),
@@ -21,7 +36,7 @@ namespace zlpanel {
         solo_button_(base.gui,
                      juce::Drawable::createFromImageData(BinaryData::solo_svg, BinaryData::solo_svgSize),
                      true, tooltip_helper.getToolTipText(multilingual::kBandSolo)),
-        delete_button_(base.gui,
+        close_button_(base.gui,
                       juce::Drawable::createFromImageData(BinaryData::trash_svg, BinaryData::trash_svgSize),
                       false, tooltip_helper.getToolTipText(multilingual::kBandOff)),
         ftype_box_([]() -> std::vector<std::unique_ptr<juce::Drawable>> {
@@ -48,27 +63,15 @@ namespace zlpanel {
                 juce::Drawable::createFromImageData(BinaryData::flatgain_svg, BinaryData::flatgain_svgSize));
             return icons;
         }(), base.gui, tooltip_helper.getToolTipText(multilingual::kBandType), {}),
-        lr_box_([]() -> std::vector<std::unique_ptr<juce::Drawable>> {
-            std::vector<std::unique_ptr<juce::Drawable>> icons;
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::stereo_svg, BinaryData::stereo_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::left_svg, BinaryData::left_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::right_svg, BinaryData::right_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::mid_svg, BinaryData::mid_svgSize));
-            icons.emplace_back(
-                juce::Drawable::createFromImageData(BinaryData::side_svg, BinaryData::side_svgSize));
-            return icons;
-        }(), base.gui, tooltip_helper.getToolTipText(multilingual::kBandStereoMode), {}),
+        lr_box_(combobox_helper::makeStereoIcons(), base.gui,
+                tooltip_helper.getToolTipText(multilingual::kBandStereoMode)),
+        mono_icon_(*base.mono_icon, juce::BoundsToEnclose::contentBounds),
         freq_slider_("", base.gui, tooltip_helper.getToolTipText(multilingual::kBandFreq)) {
         control_background_.setBufferedToImage(true);
         addAndMakeVisible(control_background_);
 
-        delete_button_.setBufferedToImage(true);
-        addAndMakeVisible(delete_button_);
-        delete_button_.getButton().onClick = [this]() {
+        addAndMakeVisible(close_button_);
+        close_button_.getButton().onClick = [this]() {
             if (const auto c_band = base_.getSelectedBand(); c_band < zlp::kBandNum) {
                 band_helper::turnOffBand(p_ref_, c_band, base_.getSelectedBandSet());
                 const auto band1 = band_helper::findClosestBand<true>(p_ref_, c_band);
@@ -84,7 +87,6 @@ namespace zlpanel {
         };
 
         solo_button_.setImageAlpha(.5f, .75f, 1.f, 1.f);
-        solo_button_.setBufferedToImage(true);
         addAndMakeVisible(solo_button_);
         solo_button_.getButton().onClick = [this]() {
             if (solo_button_.getButton().getToggleState()) {
@@ -97,7 +99,6 @@ namespace zlpanel {
         };
 
         bypass_button_.setImageAlpha(.5f, .75f, 1.f, 1.f);
-        bypass_button_.setBufferedToImage(true);
         addAndMakeVisible(bypass_button_);
         bypass_button_.getButton().onClick = [this]() {
             if (const auto c_band = base_.getSelectedBand(); c_band < zlp::kBandNum) {
@@ -106,17 +107,33 @@ namespace zlpanel {
             }
         };
 
-        const auto popup_option1 = juce::PopupMenu::Options().withPreferredPopupDirection(
-            juce::PopupMenu::Options::PopupDirection::upwards).withMinimumNumColumns(5);
-        ftype_box_.getLAF().setOption(popup_option1);
-        ftype_box_.setBufferedToImage(true);
+        if (auto* ftype_menu = ftype_box_.getBox().getRootMenu(); ftype_menu != nullptr) {
+            juce::PopupMenu aligned_menu;
+            juce::PopupMenu::Item top_spacer;
+            top_spacer.isSeparator = true;
+            top_spacer.isEnabled = false;
+            top_spacer.customComponent = new HalfHeightSpacerItem();
+            aligned_menu.addItem(std::move(top_spacer));
+
+            for (juce::PopupMenu::MenuItemIterator it(*ftype_menu, true); it.next();) {
+                auto item = std::move(it.getItem());
+                if (item.itemID == 1 || item.itemID == 3 || item.itemID == 5
+                    || item.itemID == 7 || item.itemID == 9) {
+                    item.shouldBreakAfter = true;
+                }
+                aligned_menu.addItem(std::move(item));
+            }
+            *ftype_menu = std::move(aligned_menu);
+        }
+
+        const auto popup_option = juce::PopupMenu::Options().withPreferredPopupDirection(
+            juce::PopupMenu::Options::PopupDirection::upwards);
+        ftype_box_.getLAF().setOption(popup_option);
         addAndMakeVisible(ftype_box_);
 
-        const auto popup_option2 = juce::PopupMenu::Options().withPreferredPopupDirection(
-            juce::PopupMenu::Options::PopupDirection::upwards).withMinimumNumColumns(5);
-        lr_box_.getLAF().setOption(popup_option2);
-        lr_box_.setBufferedToImage(true);
+        combobox_helper::setupBandStereoBox(lr_box_);
         addAndMakeVisible(lr_box_);
+        addChildComponent(mono_icon_);
 
         freq_slider_.setFontScale(1.25f);
         freq_slider_.getSlider().setDraggingEnabled(false);
@@ -125,7 +142,6 @@ namespace zlpanel {
         freq_slider_.permitted_characters_ = "-0123456789.kK#ABCDEFGabcdefg";
         freq_slider_.value_formatter_ = freq_note::getNoteFromFrequency;
         freq_slider_.string_formatter_ = freq_note::getFrequencyFromNote;
-        freq_slider_.setBufferedToImage(true);
         addAndMakeVisible(freq_slider_);
 
         base_.getSoloWholeIdxTree().addListener(this);
@@ -144,22 +160,16 @@ namespace zlpanel {
 
         auto top_bound = bound.removeFromTop(button_size);
         bypass_button_.setBounds(top_bound.removeFromLeft(button_size));
+        const auto box_inset = bypass_button_.getButton().getEdgeIndent() / 2;
         top_bound.removeFromLeft(padding);
-        {
-            auto t_bound = top_bound.removeFromLeft(button_size);
-            t_bound = t_bound.reduced(solo_button_.getButton().getEdgeIndent() / 2);
-            ftype_box_.setBounds(t_bound);
-        }
+        ftype_box_.setBounds(top_bound.removeFromLeft(button_size).reduced(box_inset));
         top_bound.removeFromLeft(padding);
-        {
-            auto t_bound = top_bound.removeFromLeft(button_size);
-            t_bound = t_bound.reduced(solo_button_.getButton().getEdgeIndent() / 2);
-            lr_box_.setBounds(t_bound);
-        }
+        lr_box_.setBounds(top_bound.removeFromLeft(button_size).reduced(box_inset));
+        mono_icon_.setTransformToFit(lr_box_.getBounds().toFloat(), juce::RectanglePlacement::centred);
 
         auto bottom_bound = bound.removeFromBottom(button_size);
         solo_button_.setBounds(bottom_bound.removeFromLeft(button_size));
-        delete_button_.setBounds(bottom_bound.removeFromRight(button_size));
+        close_button_.setBounds(bottom_bound.removeFromRight(button_size));
         freq_slider_.setBounds(bottom_bound);
 
         ideal_height_ = static_cast<float>(getIdealHeight());
@@ -167,17 +177,26 @@ namespace zlpanel {
     }
 
     void FloatPopPanel::updateBand() {
-        if (base_.getSelectedBand() < zlp::kBandNum) {
-            const auto band_s = std::to_string(base_.getSelectedBand());
+        if (const auto band = base_.getSelectedBand(); band < zlp::kBandNum) {
+            const auto band_s = std::to_string(band);
+            ftype_ptr_ = p_ref_.parameters_.getRawParameterValue(zlp::PFilterType::kID + band_s);
             ftype_attachment_ = std::make_unique<zlgui::attachment::ComboBoxAttachment<true>>(
-                ftype_box_.getBox(), p_ref_.parameters_, zlp::PFilterType::kID + band_s, updater_);
+                ftype_box_.getBox(), p_ref_.parameters_, zlp::PFilterType::kID + band_s, updater_,
+                juce::dontSendNotification);
+            ftype_box_.getBox().onChange = [this, band]() {
+                band_helper::handleFilterTypeChange(p_ref_, base_, band, c_ftype_,
+                                                    ftype_box_.getBox().getSelectedItemIndex());
+                repaintCallBackSlow();
+            };
             lr_attachment_ = std::make_unique<zlgui::attachment::ComboBoxAttachment<true>>(
                 lr_box_.getBox(), p_ref_.parameters_, zlp::PLRMode::kID + band_s, updater_);
             updateFreqAttachment();
             filter_status_ptr_ = p_ref_.parameters_.getRawParameterValue(zlp::PFilterStatus::kID + band_s);
             repaintCallBackSlow();
         } else {
+            ftype_ptr_ = nullptr;
             ftype_attachment_.reset();
+            ftype_box_.getBox().onChange = nullptr;
             lr_attachment_.reset();
             freq_attachment_.reset();
             freq_slider_.setComponentID("");
@@ -206,8 +225,9 @@ namespace zlpanel {
     }
 
     void FloatPopPanel::repaintCallBackSlow() {
-        if (filter_status_ptr_ != nullptr) {
+        if (filter_status_ptr_ != nullptr && ftype_ptr_ != nullptr) {
             updater_.updateComponents();
+            c_ftype_ = static_cast<int>(std::round(ftype_ptr_->load(std::memory_order::relaxed)));
             const auto filter_on = filter_status_ptr_->load(std::memory_order::relaxed) > 1.5f;
             if (filter_on != bypass_button_.getToggleState()) {
                 bypass_button_.getButton().setToggleState(filter_on, juce::dontSendNotification);

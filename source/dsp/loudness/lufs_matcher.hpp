@@ -1,15 +1,16 @@
 // Copyright (C) 2026 - zsliu98
-// This file is part of ZLSpectrumEqualizer
+// This file is part of ZLEqualizer
 //
-// ZLSpectrumEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
+// ZLEqualizer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License Version 3 as published by the Free Software Foundation.
 //
-// ZLSpectrumEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+// ZLEqualizer is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 //
-// You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
+// You should have received a copy of the GNU Affero General Public License along with ZLEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #pragma once
 
 #include <atomic>
+#include <limits>
 #include "lufs_meter.hpp"
 
 namespace zldsp::loudness {
@@ -39,7 +40,7 @@ namespace zldsp::loudness {
         void reset() {
             pre_loudness_meter_.reset();
             post_loudness_meter_.reset();
-            loudness_diff_.store(FloatType(0), std::memory_order::relaxed);
+            loudness_diff_.store(kNoMeasurement, std::memory_order::relaxed);
             current_count_ = 0.0;
         }
 
@@ -71,7 +72,7 @@ namespace zldsp::loudness {
         /**
          * thread-safe method
          * get the value of post audio loudness - pre audio loudness
-         * @return
+         * @return NaN until both meters have a gated measurement
          */
         FloatType getDiff() const {
             return loudness_diff_.load(std::memory_order::relaxed);
@@ -79,7 +80,8 @@ namespace zldsp::loudness {
 
     private:
         LUFSMeter<FloatType> pre_loudness_meter_, post_loudness_meter_;
-        std::atomic<FloatType> loudness_diff_{FloatType(0)};
+        static constexpr FloatType kNoMeasurement = std::numeric_limits<FloatType>::quiet_NaN();
+        std::atomic<FloatType> loudness_diff_{kNoMeasurement};
         double sample_rate_{48000}, current_count_{0};
     };
 }

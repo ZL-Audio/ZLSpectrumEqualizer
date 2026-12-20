@@ -47,7 +47,6 @@ namespace zlpanel {
         fft_min_box_.getLAF().setFontScale(1.25f);
         fft_min_box_.getLAF().setOption(fft_popup_option);
         fft_min_box_.getLAF().setAlignment(zlgui::combobox::Alignment::kRightPadding);
-        fft_min_box_.setBufferedToImage(true);
         addAndMakeVisible(fft_min_box_);
 
         const auto eq_popup_option = juce::PopupMenu::Options().withPreferredPopupDirection(
@@ -84,9 +83,7 @@ namespace zlpanel {
         const auto fft_min_box_width = static_cast<int>(std::floor(layout.floor_control_width));
         fft_top_box_.setBounds(0, 0, fft_top_box_width, box_height);
         fft_min_box_.setBounds(0, 0, fft_min_box_width, box_height);
-        const auto eq_box_bound = juce::Rectangle<int>(0, 0,
-                                                       eq_box_width,
-                                                       box_height);
+        const auto eq_box_bound = juce::Rectangle<int>(0, 0, eq_box_width, box_height);
         eq_max_box_.setBounds(eq_box_bound);
 
         const auto unit_height = getUnitHeight();
