@@ -8,6 +8,9 @@
 // You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #include "controller.hpp"
+
+#include <cmath>
+
 #include "sample_rate_helper.hpp"
 #include "../dsp/filter/gain_compensation/gain_compensation.hpp"
 #include "../dsp/splitter/inplace_ms_splitter.hpp"
@@ -101,7 +104,7 @@ namespace zlp {
     }
 
     Controller::FFTEngine* Controller::prepareRequestedFFTLocked() {
-        if (sample_rate_ <= 0.0) {
+        if (!isPrepared()) {
             return nullptr;
         }
         const auto slot = static_cast<size_t>(a_fft_resolution_.load(std::memory_order::seq_cst));
@@ -128,6 +131,19 @@ namespace zlp {
     }
 
     void Controller::prepare(const double sample_rate, const size_t max_num_samples) {
+        if (!std::isfinite(sample_rate) || sample_rate <= 0.0) {
+            {
+                std::scoped_lock lock{fft_mutex_};
+                prepared_.store(false, std::memory_order::seq_cst);
+                cancelPendingUpdate();
+                c_active_fft_ = nullptr;
+                active_tri_buffers_.store(nullptr, std::memory_order::release);
+                latency_samples_.store(0, std::memory_order::release);
+            }
+            publishLatency();
+            return;
+        }
+
         on_bands_.reserve(kBandNum);
         ideal_.prepare(sample_rate);
 
@@ -163,6 +179,8 @@ namespace zlp {
                     owned.reset();
                 }
             }
+            // enable async updates before reading the request to avoid missing a concurrent change
+            prepared_.store(true, std::memory_order::seq_cst);
             if (auto* engine = prepareRequestedFFTLocked()) {
                 activateFFT(*engine);
                 updateLatency(*engine);

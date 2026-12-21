@@ -61,6 +61,10 @@ namespace zlp {
 
         void prepare(double sample_rate, size_t max_num_samples);
 
+        [[nodiscard]] bool isPrepared() const noexcept {
+            return prepared_.load(std::memory_order::seq_cst);
+        }
+
         void preparePendingFFTForStoppedRestore();
 
         void prepareBuffer(bool main_mono, bool side_mono, bool external_side);
@@ -206,7 +210,7 @@ namespace zlp {
             }
             // order the request and the ready check against the engine reset in prepare()
             a_fft_resolution_.store(resolution, std::memory_order::seq_cst);
-            if (ready_fft_engines_[slot].load(std::memory_order::seq_cst) == nullptr) {
+            if (isPrepared() && ready_fft_engines_[slot].load(std::memory_order::seq_cst) == nullptr) {
                 triggerAsyncUpdate();
             }
             to_update_.signal();
@@ -413,6 +417,7 @@ namespace zlp {
         // lazy FFT preparation (engines cached until the sample rate changes)
         static constexpr size_t kNumFFTResolutions = static_cast<size_t>(FFTResolution::kExtremeHigh) + 1;
         std::atomic<FFTResolution> a_fft_resolution_{FFTResolution::kMedium};
+        std::atomic<bool> prepared_{false};
         double sample_rate_{0.0};
         size_t max_chunk_size_{0};
         std::mutex fft_mutex_{};

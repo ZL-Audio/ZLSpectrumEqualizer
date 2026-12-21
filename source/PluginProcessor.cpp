@@ -103,7 +103,9 @@ void PluginProcessor::prepareToPlay(const double sample_rate, const int samples_
     update_channel_layout_per_call_ = hostType.isMaschine();
     has_processed_.store(false, std::memory_order::relaxed);
     controller_.prepare(sample_rate, kMaxChunkSize);
-    sample_rate_.store(sample_rate, std::memory_order::relaxed);
+    if (controller_.isPrepared()) {
+        sample_rate_.store(sample_rate, std::memory_order::relaxed);
+    }
 }
 
 void PluginProcessor::releaseResources() {
@@ -203,6 +205,9 @@ void PluginProcessor::processBlockInternal(juce::AudioBuffer<float>& buffer, con
         return;
     }
     if (!has_processed_.load(std::memory_order::relaxed)) {
+        if (!controller_.isPrepared()) {
+            return;
+        }
         has_processed_.store(true, std::memory_order::relaxed);
     }
     if (update_channel_layout_per_call_) {
