@@ -277,8 +277,6 @@ namespace zlpanel {
                     break;
                 }
             }
-            auto& tri_buffers = p_ref_.getController().getDynamicResponseTriBuffers();
-
             for (size_t lr = 0; lr < 5; ++lr) {
                 bool channel_has_dynamic = false;
                 for (const auto band : on_lr_indices_[lr]) {
@@ -287,23 +285,8 @@ namespace zlpanel {
                         break;
                     }
                 }
-                bool valid_size = false;
-                if (channel_has_dynamic) {
-                    const std::lock_guard lock(p_ref_.getController().getTriBufferLock());
-                    tri_buffers[lr].pull();
-                    const auto& shared_buffer = tri_buffers[lr].getReader();
-                    valid_size = shared_buffer.dyn_start < shared_buffer.dyn_end
-                        && shared_buffer.delta.size() == ws_dsp_.size();
-                    if (valid_size) {
-                        static constexpr float kLogToDB = 8.685889638065037f;
-                        std::fill(delta_dsp_.data(), delta_dsp_.data() + shared_buffer.dyn_start, 0.f);
-                        for (size_t i = shared_buffer.dyn_start; i < shared_buffer.dyn_end; ++i) {
-                            delta_dsp_[i] = shared_buffer.delta[i] * kLogToDB;
-                        }
-                        std::fill(delta_dsp_.data() + shared_buffer.dyn_end,
-                                  delta_dsp_.data() + delta_dsp_.size(), 0.f);
-                    }
-                }
+                const bool valid_size = channel_has_dynamic
+                    && p_ref_.getController().pullDynamicResponse(lr, delta_dsp_);
                 if (valid_size) {
                     makima_->prepare();
                     makima_->eval(ws_.data(), interpolated_deltas_[lr].data(), kNumPoints);

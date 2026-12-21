@@ -107,6 +107,7 @@ private:
     std::atomic<ChannelLayout> channel_layout_{kMain2Aux2};
 
     std::atomic<double> sample_rate_{48000.0};
+    std::atomic<bool> has_processed_{false};
 
     bool update_channel_layout_per_call_{false};
 

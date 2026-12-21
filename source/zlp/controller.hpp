@@ -11,6 +11,8 @@
 
 #include <bitset>
 #include <limits>
+#include <mutex>
+#include <span>
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "zlp_definitions.hpp"
@@ -30,7 +32,6 @@
 
 #include "../chore/thread/notifier.hpp"
 #include "../chore/thread/tri_buffer.hpp"
-#include "../dsp/lock/spin_lock.hpp"
 
 #include "../dsp/analyzer/analyzer_base/analyzer_sender_base.hpp"
 
@@ -56,7 +57,11 @@ namespace zlp {
 
         explicit Controller(juce::AudioProcessor& p);
 
+        ~Controller() override;
+
         void prepare(double sample_rate, size_t max_num_samples);
+
+        void preparePendingFFTForStoppedRestore();
 
         void prepareBuffer(bool main_mono, bool side_mono, bool external_side);
 
@@ -195,8 +200,15 @@ namespace zlp {
         }
 
         void setFFTResolution(const FFTResolution resolution) {
-            a_fft_resolution_.store(resolution, std::memory_order::relaxed);
-            to_update_fft_resolution_.signal();
+            const auto slot = static_cast<size_t>(resolution);
+            if (slot >= kNumFFTResolutions) {
+                return;
+            }
+            // order the request and the ready check against the engine reset in prepare()
+            a_fft_resolution_.store(resolution, std::memory_order::seq_cst);
+            if (ready_fft_engines_[slot].load(std::memory_order::seq_cst) == nullptr) {
+                triggerAsyncUpdate();
+            }
             to_update_.signal();
         }
 
@@ -306,13 +318,7 @@ namespace zlp {
             to_update_.signal();
         }
 
-        auto& getDynamicResponseTriBuffers() {
-            return tri_buffers_;
-        }
-
-        zldsp::lock::SpinLock& getTriBufferLock() {
-            return tri_buffer_lock_;
-        }
+        bool pullDynamicResponse(size_t channel, std::span<float> delta_db);
 
     private:
         enum class SideStatus {
@@ -345,12 +351,80 @@ namespace zlp {
             size_t dyn_start{0}, dyn_end{0};
         };
 
+        using TriBuffers = std::array<zlchore::thread::TriBuffer<SharedData>, 5>;
+
+        struct FFTEngine {
+            FFTEngine(size_t order, double sample_rate);
+
+            void reset();
+
+            zldsp::fft::RFFT<float> fft_;
+            const size_t fft_size_ = fft_.get_size();
+            const size_t fft_hop_size_ = fft_size_ / 4;
+            const size_t num_bin_effective_ = fft_size_ / 2;
+            size_t fft_count_{0}, fft_pos_{0};
+            zldsp::vector::aligned_vector<float> window1_, window2_, window_bypass_;
+            std::array<zldsp::vector::aligned_vector<float>, 4> input_fifos_, fft_ins_;
+            std::array<zldsp::vector::aligned_vector<float>, 2> output_fifos_, fft_out_reals_, fft_out_imags_;
+
+            zldsp::vector::aligned_vector<float> ws_, dynamic_band_response_;
+            std::vector<double> attack_scaling_, release_scaling_;
+            std::array<zldsp::filter::SpecResponse<float>, kBandNum> spec_response_
+                = make_array_of<zldsp::filter::SpecResponse<float>, kBandNum>();
+            std::array<zldsp::filter::SpecFollower<float>, kBandNum> spec_follower_
+                = make_array_of<zldsp::filter::SpecFollower<float>, kBandNum>();
+            std::array<zldsp::filter::SpecDynamic<float>, kBandNum> spec_dynamic_
+                = make_array_of<zldsp::filter::SpecDynamic<float>, kBandNum>();
+            zldsp::filter::SpecSmoother<float> spec_smoother_;
+            zldsp::filter::SpecTilter<float> spec_tilter_;
+
+            std::array<ChannelData, 5> channel_datas_{};
+            ChannelData& stereo_data_{channel_datas_[0]};
+            ChannelData& l_data_{channel_datas_[1]};
+            ChannelData& r_data_{channel_datas_[2]};
+            ChannelData& m_data_{channel_datas_[3]};
+            ChannelData& s_data_{channel_datas_[4]};
+            TriBuffers tri_buffers_{};
+
+            void forwardInputPair(size_t first_channel);
+
+            void gatherWindowedInput(size_t chan);
+
+            void analyzeExternalSideChain(SideStatus side_status);
+
+            template <SideStatus channels>
+            void analyzeSideChainPair(ChannelData& ch1, ChannelData& ch2);
+
+            void gatherWindowedMidSideInput();
+
+            void computeSideChainPowerFromSpectrum();
+
+            void applyMainResponse(size_t mask, bool is_delta);
+
+            template <size_t channel_mask>
+            void applyChannelResponses(bool is_delta);
+
+            template <FrameSource source>
+            void overlapAdd();
+        };
+
         juce::AudioProcessor& p_ref_;
         zlchore::thread::Notifier to_update_{false};
-        // fft resolution
+        // lazy FFT preparation (engines cached until the sample rate changes)
+        static constexpr size_t kNumFFTResolutions = static_cast<size_t>(FFTResolution::kExtremeHigh) + 1;
         std::atomic<FFTResolution> a_fft_resolution_{FFTResolution::kMedium};
-        zlchore::thread::Notifier to_update_fft_resolution_{false};
-        std::atomic<int> latency_{0};
+        double sample_rate_{0.0};
+        size_t max_chunk_size_{0};
+        std::mutex fft_mutex_{};
+        std::array<std::unique_ptr<FFTEngine>, kNumFFTResolutions> owned_fft_engines_{};
+        // lock-free publication pointers read by the audio thread
+        std::array<std::atomic<FFTEngine*>, kNumFFTResolutions> ready_fft_engines_{};
+        FFTEngine* c_active_fft_{nullptr};
+        std::atomic<TriBuffers*> active_tri_buffers_{nullptr};
+
+        enum class LatencyPublishState { kIdle, kPublishing, kPending };
+        std::atomic<LatencyPublishState> latency_publish_state_{LatencyPublishState::kIdle};
+        std::atomic<int> latency_samples_{0};
         // filter status
         std::array<std::atomic<FilterStatus>, kBandNum> a_filter_status_{};
         std::array<FilterStatus, kBandNum> filter_status_{FilterStatus::kOff};
@@ -412,61 +486,20 @@ namespace zlp {
         bool dynamic_delta_on_{false};
 
         // filters for calculating prototype response and biquad response
-        zldsp::vector::aligned_vector<float> ws_;
         zldsp::filter::Ideal<float, kFilterSize> ideal_{};
         std::array<bool, kBandNum> to_update_bases_{false};
         zlchore::thread::Notifier to_update_spec_response_{false};
 
         // spectrum processing
-        std::array<zldsp::filter::SpecResponse<float>, kBandNum> spec_response_
-            = make_array_of<zldsp::filter::SpecResponse<float>, kBandNum>();
-        std::vector<double> attack_scaling_, release_scaling_;
         static constexpr float kUnsetFollowerSkew = std::numeric_limits<float>::infinity();
         float applied_attack_skew_{kUnsetFollowerSkew}, applied_release_skew_{kUnsetFollowerSkew};
-        std::array<zldsp::filter::SpecFollower<float>, kBandNum> spec_follower_
-            = make_array_of<zldsp::filter::SpecFollower<float>, kBandNum>();
-        std::array<zldsp::filter::SpecDynamic<float>, kBandNum> spec_dynamic_
-            = make_array_of<zldsp::filter::SpecDynamic<float>, kBandNum>();
-        zldsp::filter::SpecSmoother<float> spec_smoother_;
-        zldsp::filter::SpecTilter<float> spec_tilter_;
         std::array<float, kBandNum> band_avgs_{};
-
-        // fft working space
-        double sample_rate_{48000.0};
-        std::unique_ptr<zldsp::fft::RFFT<float>> fft_extreme_low_;
-        std::unique_ptr<zldsp::fft::RFFT<float>> fft_very_low_;
-        std::unique_ptr<zldsp::fft::RFFT<float>> fft_low_;
-        std::unique_ptr<zldsp::fft::RFFT<float>> fft_medium_;
-        std::unique_ptr<zldsp::fft::RFFT<float>> fft_high_;
-        std::unique_ptr<zldsp::fft::RFFT<float>> fft_very_high_;
-        std::unique_ptr<zldsp::fft::RFFT<float>> fft_extreme_high_;
-        zldsp::fft::RFFT<float>* fft_{nullptr};
-        size_t fft_order_ = 13;
-        size_t fft_size_ = static_cast<size_t>(1) << fft_order_;
-        size_t num_bin_ = fft_size_ / 2 + 1;
-        size_t num_bin_effective_ = fft_size_ / 2;
-        zldsp::vector::aligned_vector<float> window1_, window2_, window_bypass_;
-        size_t fft_count_ = 0;
-        size_t fft_pos_ = 0;
-        size_t fft_hop_size_ = fft_size_ / 4;
-
-        std::array<zldsp::vector::aligned_vector<float>, 4> input_fifos_;
-        std::array<zldsp::vector::aligned_vector<float>, 2> output_fifos_;
-        std::array<zldsp::vector::aligned_vector<float>, 4> fft_ins_;
-        std::array<zldsp::vector::aligned_vector<float>, 2> fft_out_reals_, fft_out_imags_;
-        zldsp::vector::aligned_vector<float> dynamic_band_response_;
 
         size_t active_route_mask_{0};
         size_t delta_route_mask_{0};
-        std::array<ChannelData, 5> channel_datas_{};
         std::array<bool, 5> to_update_channel_static_{false};
         std::array<bool, 5> to_update_channel_smooth_bounds_{false};
         zlchore::thread::Notifier to_update_channel_data_{false};
-        ChannelData& stereo_data_{channel_datas_[0]};
-        ChannelData& l_data_{channel_datas_[1]};
-        ChannelData& r_data_{channel_datas_[2]};
-        ChannelData& m_data_{channel_datas_[3]};
-        ChannelData& s_data_{channel_datas_[4]};
 
         SideStatus side_status_{SideStatus::kNotRequired};
 
@@ -495,8 +528,6 @@ namespace zlp {
 
         std::atomic<bool> a_editor_on_{false};
         bool editor_on_{false};
-        std::array<zlchore::thread::TriBuffer<SharedData>, 5> tri_buffers_{};
-        zldsp::lock::SpinLock tri_buffer_lock_{};
 
         // output gain
         std::atomic<float> a_output_gain_{0.0f};
@@ -521,42 +552,23 @@ namespace zlp {
         std::atomic<float> a_solo_gain_db_{0.f};
         zldsp::gain::Gain<float> solo_gain_dsp_{};
 
-        void prepareFFTPlans();
+        FFTEngine* prepareRequestedFFTLocked();
 
-        void resizeWorkingSpace();
+        void activateFFT(FFTEngine& engine);
+
+        bool updateLatency(const FFTEngine& engine);
+
+        void publishLatency();
 
         void exchangeFifoSamples(const std::array<float*, 4>& buffer, size_t offset, size_t chunk);
 
         void processFrame(bool is_bypass);
 
-        void forwardInputPair(size_t first_channel);
-
-        void gatherWindowedInput(size_t chan);
-
-        void analyzeExternalSideChain();
-
-        template <SideStatus channels>
-        void analyzeSideChainPair(ChannelData& ch1, ChannelData& ch2);
-
-        void gatherWindowedMidSideInput();
-
-        void computeSideChainPowerFromSpectrum();
-
         void processDynamicBands(ChannelData& data, zlchore::thread::TriBuffer<SharedData>& shared_data);
-
-        void applyMainResponse(bool is_delta);
-
-        template <size_t channel_mask>
-        void applyChannelResponses(bool is_delta);
-
-        template <FrameSource source>
-        void overlapAdd();
 
         void processOutputChunk(const std::array<float*, 4>& buffer, size_t offset, size_t chunk, bool is_bypass);
 
         void processSoloChunk(size_t chunk, bool is_bypass);
-
-        void updateFFTResolution();
 
         void updateFilterStatus();
 

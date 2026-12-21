@@ -101,11 +101,13 @@ void PluginProcessor::prepareToPlay(const double sample_rate, const int samples_
     processorLayoutsChanged();
     const juce::PluginHostType hostType;
     update_channel_layout_per_call_ = hostType.isMaschine();
+    has_processed_.store(false, std::memory_order::relaxed);
     controller_.prepare(sample_rate, kMaxChunkSize);
     sample_rate_.store(sample_rate, std::memory_order::relaxed);
 }
 
 void PluginProcessor::releaseResources() {
+    has_processed_.store(false, std::memory_order::relaxed);
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -179,6 +181,9 @@ void PluginProcessor::setStateInformation(const void* data, const int size_in_by
                                           juce::Identifier(zlstate::schema::kParameterState)));
     parameters_NA_.replaceState(copyWithType(non_automatable_state,
                                              juce::Identifier(zlstate::schema::kNonAutomatableState)));
+    if (!has_processed_.load(std::memory_order::relaxed) || isSuspended() || isNonRealtime()) {
+        controller_.preparePendingFFTForStoppedRestore();
+    }
 }
 
 void PluginProcessor::processorLayoutsChanged() {
@@ -196,6 +201,9 @@ void PluginProcessor::processBlockInternal(juce::AudioBuffer<float>& buffer, con
     juce::ScopedNoDenormals no_denormals;
     if (buffer.getNumSamples() <= 0) {
         return;
+    }
+    if (!has_processed_.load(std::memory_order::relaxed)) {
+        has_processed_.store(true, std::memory_order::relaxed);
     }
     if (update_channel_layout_per_call_) {
         processorLayoutsChanged();

@@ -73,63 +73,124 @@ namespace zlp {
         p_ref_(p) {
     }
 
-    void Controller::prepare(const double sample_rate, const size_t) {
-        on_bands_.reserve(kBandNum);
-        sample_rate_ = sample_rate;
-        prepareFFTPlans();
-        fft_order_ = fft_extreme_high_->get_order();
-        const size_t max_fft_size = 1ULL << fft_order_;
-        const size_t max_num_bin_effective = max_fft_size / 2;
-        attack_scaling_.resize(max_num_bin_effective);
-        release_scaling_.resize(max_num_bin_effective);
-        for (auto& input : fft_ins_) {
-            input.resize(max_fft_size);
-        }
-        {
-            const std::lock_guard lock(tri_buffer_lock_);
-            for (auto& tri_buf : tri_buffers_) {
-                for (auto& buf : tri_buf.getBuffer()) {
-                    buf.dyn_start = 0;
-                    buf.dyn_end = 0;
-                    buf.delta.resize(max_num_bin_effective);
-                }
-            }
-        }
-        resizeWorkingSpace();
+    Controller::~Controller() {
+        cancelPendingUpdate();
+    }
 
+    bool Controller::updateLatency(const FFTEngine& engine) {
+        const auto samples = static_cast<int>(engine.fft_size_);
+        return latency_samples_.exchange(samples, std::memory_order::acq_rel) != samples;
+    }
+
+    void Controller::publishLatency() {
+        using State = LatencyPublishState;
+        // only the caller that sees idle publishes
+        if (latency_publish_state_.exchange(State::kPending, std::memory_order::acq_rel) != State::kIdle) {
+            return;
+        }
+        // include all pending requests before reading the latency
+        latency_publish_state_.exchange(State::kPublishing, std::memory_order::acq_rel);
+        const auto target = latency_samples_.load(std::memory_order::acquire);
+        if (p_ref_.getLatencySamples() != target) {
+            p_ref_.setLatencySamples(target);
+        }
+        // defer requests made during the host callback until it returns
+        if (latency_publish_state_.exchange(State::kIdle, std::memory_order::acq_rel) == State::kPending) {
+            triggerAsyncUpdate();
+        }
+    }
+
+    Controller::FFTEngine* Controller::prepareRequestedFFTLocked() {
+        if (sample_rate_ <= 0.0) {
+            return nullptr;
+        }
+        const auto slot = static_cast<size_t>(a_fft_resolution_.load(std::memory_order::seq_cst));
+        if (owned_fft_engines_[slot] == nullptr) {
+            const auto order = getMediumFFTOrder(sample_rate_) - static_cast<size_t>(FFTResolution::kMedium) + slot;
+            owned_fft_engines_[slot] = std::make_unique<FFTEngine>(order, sample_rate_);
+            ready_fft_engines_[slot].store(owned_fft_engines_[slot].get(), std::memory_order::seq_cst);
+            to_update_.signal();
+        }
+        return owned_fft_engines_[slot].get();
+    }
+
+    void Controller::preparePendingFFTForStoppedRestore() {
+        {
+            std::scoped_lock lock{fft_mutex_};
+            const auto* engine = prepareRequestedFFTLocked();
+            if (engine == nullptr) {
+                return;
+            }
+            updateLatency(*engine);
+            to_update_.signal();
+        }
+        publishLatency();
+    }
+
+    void Controller::prepare(const double sample_rate, const size_t max_num_samples) {
+        on_bands_.reserve(kBandNum);
         ideal_.prepare(sample_rate);
 
-        const size_t max_analyzer_hop = (static_cast<size_t>(1) << fft_order_) / 4;
+        max_chunk_size_ = std::max<size_t>(1, max_num_samples);
         for (size_t chan = 0; chan < 2; ++chan) {
-            pre_analyzer_temp_[chan].resize(max_analyzer_hop);
-            side_analyzer_temp_[chan].resize(max_analyzer_hop);
+            pre_analyzer_temp_[chan].resize(max_chunk_size_);
+            side_analyzer_temp_[chan].resize(max_chunk_size_);
+            solo_buffers_[chan].resize(max_chunk_size_);
+            solo_pointers_[chan] = solo_buffers_[chan].data();
         }
-        analyzer_sender_.prepare(sample_rate_, max_analyzer_hop, {2, 2, 2}, 0.1);
+        analyzer_sender_.prepare(sample_rate, max_chunk_size_, {2, 2, 2}, 0.1);
         analyzer_sender_.setON(0, true);
         analyzer_sender_.setON(1, true);
         analyzer_sender_.setON(2, true);
 
-        for (size_t chan = 0; chan < 2; ++chan) {
-            solo_buffers_[chan].resize(max_analyzer_hop);
-            solo_pointers_[chan] = solo_buffers_[chan].data();
+        solo_filter_.prepare(sample_rate, 2, max_chunk_size_);
+        solo_gain_dsp_.prepare(sample_rate, max_chunk_size_, 0.5);
+        updateSoloFilter<true>(getEffectiveFilterParameters(emptys_[c_solo_idx_], sample_rate));
+
+        loudness_matcher_.prepare(sample_rate, 2);
+        output_gain_dsp_.prepare(sample_rate, 2, 0.05);
+
+        {
+            std::scoped_lock lock{fft_mutex_};
+            if (std::not_equal_to<double>{}(sample_rate_, sample_rate)) {
+                sample_rate_ = sample_rate;
+                c_active_fft_ = nullptr;
+                active_tri_buffers_.store(nullptr, std::memory_order::release);
+                for (auto& ready : ready_fft_engines_) {
+                    ready.store(nullptr, std::memory_order::seq_cst);
+                }
+                for (auto& owned : owned_fft_engines_) {
+                    owned.reset();
+                }
+            }
+            if (auto* engine = prepareRequestedFFTLocked()) {
+                activateFFT(*engine);
+                updateLatency(*engine);
+                to_update_.signal();
+            }
         }
-        solo_filter_.prepare(sample_rate_, 2, max_analyzer_hop);
-        solo_gain_dsp_.prepare(sample_rate_, max_analyzer_hop, 0.5);
-        updateSoloFilter<true>(getEffectiveFilterParameters(emptys_[c_solo_idx_], sample_rate_));
-
-        loudness_matcher_.prepare(sample_rate_, 2);
-        output_gain_dsp_.prepare(sample_rate_, 2, 0.05);
-
-        to_update_fft_resolution_.check();
-        updateFFTResolution();
-        p_ref_.setLatencySamples(latency_.load(std::memory_order::seq_cst));
+        publishLatency();
     }
 
     void Controller::prepareBuffer(const bool main_mono, const bool side_mono, const bool external_side) {
+        if (c_active_fft_ == nullptr) {
+            return;
+        }
         const bool main_changed = main_mono != c_main_mono_;
         const bool side_changed = external_side != is_ext_side_ || side_mono != c_side_mono_;
         if (!to_update_.check() && !main_changed && !side_changed) {
             return;
+        }
+        const auto slot = static_cast<size_t>(a_fft_resolution_.load(std::memory_order::relaxed));
+        auto* const next = ready_fft_engines_[slot].load(std::memory_order::acquire);
+        if (next == nullptr) {
+            // keep the current FFT until the message thread prepares the new one
+            triggerAsyncUpdate();
+        } else if (next != c_active_fft_) {
+            activateFFT(*next);
+        }
+        if (updateLatency(*c_active_fft_)) {
+            triggerAsyncUpdate();
         }
         if (main_changed) {
             c_main_mono_ = main_mono;
@@ -140,18 +201,14 @@ namespace zlp {
             c_side_mono_ = side_mono;
             is_ext_side_ = external_side;
             // The previous auxiliary signal must not feed a new detector.
-            for (size_t chan = 2; chan < input_fifos_.size(); ++chan) {
-                std::ranges::fill(input_fifos_[chan], 0.f);
+            for (size_t chan = 2; chan < c_active_fft_->input_fifos_.size(); ++chan) {
+                std::ranges::fill(c_active_fft_->input_fifos_[chan], 0.f);
             }
             for (const auto band : on_bands_) {
                 if (dynamic_on_[band]) {
-                    spec_dynamic_[band].reset();
+                    c_active_fft_->spec_dynamic_[band].reset();
                 }
             }
-        }
-        if (to_update_fft_resolution_.check()) {
-            updateFFTResolution();
-            triggerAsyncUpdate();
         }
         if (to_update_filter_status_.check()) {
             updateFilterStatus();
@@ -224,21 +281,22 @@ namespace zlp {
     }
 
     void Controller::process(const std::array<float*, 4>& buffer, const size_t num_samples, const bool is_bypass) {
-        if (fft_ == nullptr) {
+        if (c_active_fft_ == nullptr) {
             return;
         }
+        auto& engine = *c_active_fft_;
         size_t offset = 0;
         while (offset < num_samples) {
-            const size_t chunk = std::min(num_samples - offset, fft_hop_size_ - fft_count_);
+            const auto chunk = std::min({num_samples - offset, engine.fft_hop_size_ - engine.fft_count_, max_chunk_size_});
             exchangeFifoSamples(buffer, offset, chunk);
 
-            fft_pos_ += chunk;
-            if (fft_pos_ >= fft_size_) {
-                fft_pos_ -= fft_size_;
+            engine.fft_pos_ += chunk;
+            if (engine.fft_pos_ >= engine.fft_size_) {
+                engine.fft_pos_ -= engine.fft_size_;
             }
-            fft_count_ += chunk;
-            if (fft_count_ >= fft_hop_size_) {
-                fft_count_ = 0;
+            engine.fft_count_ += chunk;
+            if (engine.fft_count_ >= engine.fft_hop_size_) {
+                engine.fft_count_ = 0;
                 processFrame(is_bypass);
             }
 
@@ -248,15 +306,16 @@ namespace zlp {
     }
 
     void Controller::exchangeFifoSamples(const std::array<float*, 4>& buffer, const size_t offset, const size_t chunk) {
-        const size_t chunk1 = std::min(chunk, fft_size_ - fft_pos_);
+        auto& engine = *c_active_fft_;
+        const size_t chunk1 = std::min(chunk, engine.fft_size_ - engine.fft_pos_);
         const size_t chunk2 = chunk - chunk1;
 
         if (editor_on_) {
             for (size_t chan = 0; chan < 2; ++chan) {
-                std::copy_n(input_fifos_[chan].data() + fft_pos_, chunk1,
+                std::copy_n(engine.input_fifos_[chan].data() + engine.fft_pos_, chunk1,
                             pre_analyzer_temp_[chan].data());
                 if (chunk2 > 0) {
-                    std::copy_n(input_fifos_[chan].data(), chunk2,
+                    std::copy_n(engine.input_fifos_[chan].data(), chunk2,
                                 pre_analyzer_temp_[chan].data() + chunk1);
                 }
                 pre_analyzer_ptrs_[chan] = pre_analyzer_temp_[chan].data();
@@ -264,10 +323,10 @@ namespace zlp {
 
             if (is_ext_side_) {
                 for (size_t chan = 2; chan < 4; ++chan) {
-                    std::copy_n(input_fifos_[chan].data() + fft_pos_, chunk1,
+                    std::copy_n(engine.input_fifos_[chan].data() + engine.fft_pos_, chunk1,
                                 side_analyzer_temp_[chan - 2].data());
                     if (chunk2 > 0) {
-                        std::copy_n(input_fifos_[chan].data(), chunk2,
+                        std::copy_n(engine.input_fifos_[chan].data(), chunk2,
                                     side_analyzer_temp_[chan - 2].data() + chunk1);
                     }
                     side_analyzer_ptrs_[chan - 2] = side_analyzer_temp_[chan - 2].data();
@@ -282,35 +341,35 @@ namespace zlp {
 
         for (size_t chan = 0; chan < 2; ++chan) {
             std::copy_n(buffer[chan] + offset, chunk1,
-                        input_fifos_[chan].data() + fft_pos_);
+                        engine.input_fifos_[chan].data() + engine.fft_pos_);
             if (chunk2 > 0) {
                 std::copy_n(buffer[chan] + offset + chunk1, chunk2,
-                            input_fifos_[chan].data());
+                            engine.input_fifos_[chan].data());
             }
-            std::copy_n(output_fifos_[chan].data() + fft_pos_, chunk1,
+            std::copy_n(engine.output_fifos_[chan].data() + engine.fft_pos_, chunk1,
                         buffer[chan] + offset);
             if (chunk2 > 0) {
-                std::copy_n(output_fifos_[chan].data(), chunk2,
+                std::copy_n(engine.output_fifos_[chan].data(), chunk2,
                             buffer[chan] + offset + chunk1);
             }
-            std::fill_n(output_fifos_[chan].data() + fft_pos_, chunk1, 0.0f);
+            std::fill_n(engine.output_fifos_[chan].data() + engine.fft_pos_, chunk1, 0.0f);
             if (chunk2 > 0) {
-                std::fill_n(output_fifos_[chan].data(), chunk2, 0.0f);
+                std::fill_n(engine.output_fifos_[chan].data(), chunk2, 0.0f);
             }
         }
         if ((side_status_ != SideStatus::kNotRequired || editor_on_) && is_ext_side_) {
             for (size_t chan = 2; chan < 4; ++chan) {
                 if (buffer[chan] != nullptr) {
                     std::copy_n(buffer[chan] + offset, chunk1,
-                                input_fifos_[chan].data() + fft_pos_);
+                                engine.input_fifos_[chan].data() + engine.fft_pos_);
                     if (chunk2 > 0) {
                         std::copy_n(buffer[chan] + offset + chunk1, chunk2,
-                                    input_fifos_[chan].data());
+                                    engine.input_fifos_[chan].data());
                     }
                 } else {
-                    std::fill_n(input_fifos_[chan].data() + fft_pos_, chunk1, 0.0f);
+                    std::fill_n(engine.input_fifos_[chan].data() + engine.fft_pos_, chunk1, 0.0f);
                     if (chunk2 > 0) {
-                        std::fill_n(input_fifos_[chan].data(), chunk2, 0.0f);
+                        std::fill_n(engine.input_fifos_[chan].data(), chunk2, 0.0f);
                     }
                 }
             }
@@ -318,46 +377,48 @@ namespace zlp {
     }
 
     void Controller::processFrame(const bool is_bypass) {
+        auto& engine = *c_active_fft_;
         const bool needs_detector = side_status_ != SideStatus::kNotRequired;
         const bool share_main_fft = needs_detector && !is_ext_side_;
         if (needs_detector) {
             if (share_main_fft) {
-                forwardInputPair(kMainInput);
-                computeSideChainPowerFromSpectrum();
+                engine.forwardInputPair(kMainInput);
+                engine.computeSideChainPowerFromSpectrum();
             } else {
-                analyzeExternalSideChain();
+                engine.analyzeExternalSideChain(side_status_);
             }
-            for (size_t route = 0; route < channel_datas_.size(); ++route) {
-                processDynamicBands(channel_datas_[route], tri_buffers_[route]);
+            for (size_t route = 0; route < engine.channel_datas_.size(); ++route) {
+                processDynamicBands(engine.channel_datas_[route], engine.tri_buffers_[route]);
             }
         }
 
         // An internal detector leaves the main FFT ready for synthesis, including during bypass.
         if (!share_main_fft) {
             if (is_bypass || (active_route_mask_ == 0 && !dynamic_delta_on_)) {
-                overlapAdd<FrameSource::kDryInput>();
+                engine.overlapAdd<FrameSource::kDryInput>();
                 return;
             }
-            forwardInputPair(kMainInput);
+            engine.forwardInputPair(kMainInput);
         }
         if (!is_bypass) {
-            applyMainResponse(dynamic_delta_on_);
+            engine.applyMainResponse(dynamic_delta_on_ ? delta_route_mask_ : active_route_mask_, dynamic_delta_on_);
         }
-        for (size_t chan = 0; chan < fft_out_reals_.size(); ++chan) {
-            fft_->backward({fft_out_reals_[chan].data(), fft_out_imags_[chan].data()}, fft_ins_[chan].data()); // NOLINT
+        for (size_t chan = 0; chan < engine.fft_out_reals_.size(); ++chan) {
+            engine.fft_.backward({engine.fft_out_reals_[chan].data(), engine.fft_out_imags_[chan].data()},
+                                 engine.fft_ins_[chan].data());
         }
-        overlapAdd<FrameSource::kInverseFFT>();
+        engine.overlapAdd<FrameSource::kInverseFFT>();
     }
 
-    void Controller::forwardInputPair(const size_t first_channel) {
+    void Controller::FFTEngine::forwardInputPair(const size_t first_channel) {
         for (size_t i = 0; i < 2; ++i) {
             const size_t chan = first_channel + i;
             gatherWindowedInput(chan);
-            fft_->forward(fft_ins_[chan].data(), {fft_out_reals_[i].data(), fft_out_imags_[i].data()}); // NOLINT
+            fft_.forward(fft_ins_[chan].data(), {fft_out_reals_[i].data(), fft_out_imags_[i].data()}); // NOLINT
         }
     }
 
-    void Controller::gatherWindowedInput(const size_t chan) {
+    void Controller::FFTEngine::gatherWindowedInput(const size_t chan) {
         const auto* input = input_fifos_[chan].data();
         auto* frame = fft_ins_[chan].data();
         forEachFrameSegment(fft_size_, fft_pos_, [&](size_t fifo_offset, size_t frame_offset, size_t size) {
@@ -365,8 +426,8 @@ namespace zlp {
         });
     }
 
-    void Controller::analyzeExternalSideChain() {
-        switch (side_status_) {
+    void Controller::FFTEngine::analyzeExternalSideChain(const SideStatus side_status) {
+        switch (side_status) {
         case SideStatus::kLR:
             analyzeSideChainPair<SideStatus::kLR>(l_data_, r_data_);
             break;
@@ -383,7 +444,7 @@ namespace zlp {
     }
 
     template <Controller::SideStatus channels>
-    void Controller::analyzeSideChainPair(ChannelData& ch1, ChannelData& ch2) {
+    void Controller::FFTEngine::analyzeSideChainPair(ChannelData& ch1, ChannelData& ch2) {
         if constexpr (channels == SideStatus::kMS) {
             gatherWindowedMidSideInput();
         }
@@ -392,7 +453,7 @@ namespace zlp {
                 if constexpr (channels == SideStatus::kLR) {
                     gatherWindowedInput(chan);
                 }
-                fft_->forward_sqr_mag(fft_ins_[chan].data(), data.fft_side_abs_sqr.data()); // NOLINT
+                fft_.forward_sqr_mag(fft_ins_[chan].data(), data.fft_side_abs_sqr.data()); // NOLINT
             }
         };
         transform(2, ch1);
@@ -425,7 +486,7 @@ namespace zlp {
         }
     }
 
-    void Controller::gatherWindowedMidSideInput() {
+    void Controller::FFTEngine::gatherWindowedMidSideInput() {
         const auto half = hn::Set(d, 0.5f);
         forEachFrameSegment(fft_size_, fft_pos_, [&](size_t fifo_offset, size_t frame_offset, size_t size) {
             const auto* l_input = input_fifos_[2].data() + fifo_offset;
@@ -445,7 +506,7 @@ namespace zlp {
         });
     }
 
-    void Controller::computeSideChainPowerFromSpectrum() {
+    void Controller::FFTEngine::computeSideChainPowerFromSpectrum() {
         const auto* HWY_RESTRICT l_real_ptr = fft_out_reals_[0].data();
         const auto* HWY_RESTRICT l_imag_ptr = fft_out_imags_[0].data();
         const auto* HWY_RESTRICT r_real_ptr = fft_out_reals_[1].data();
@@ -537,6 +598,7 @@ namespace zlp {
 
     void Controller::processDynamicBands(ChannelData& data,
                                          zlchore::thread::TriBuffer<SharedData>& shared_data) {
+        auto& engine = *c_active_fft_;
         if (data.dynamic_bands.empty()) {
             return;
         }
@@ -547,7 +609,7 @@ namespace zlp {
         }
 
         const auto start_idx = data.require_relative ? 0 : dyn_start;
-        const auto end_idx = data.require_relative ? num_bin_effective_ : dyn_end;
+        const auto end_idx = data.require_relative ? engine.num_bin_effective_ : dyn_end;
         if (start_idx >= end_idx) {
             return;
         }
@@ -557,7 +619,7 @@ namespace zlp {
 
         // apply tilt to side-chain (in linear)
         {
-            const auto* HWY_RESTRICT tilt_ptr = spec_tilter_.getTilt().data();
+            const auto* HWY_RESTRICT tilt_ptr = engine.spec_tilter_.getTilt().data();
             for (size_t i = start_idx; i < end_idx; i += lanes) {
                 const auto v = hn::Load(d, side_ptr + i);
                 const auto v_tilt = hn::Load(d, tilt_ptr + i);
@@ -584,8 +646,8 @@ namespace zlp {
                 break;
             }
             case DynamicMode::kBand: {
-                const auto b_start = spec_response_[band].getDiffStartIdx();
-                const auto b_end = spec_response_[band].getDiffEndIdx();
+                const auto b_start = engine.spec_response_[band].getDiffStartIdx();
+                const auto b_end = engine.spec_response_[band].getDiffEndIdx();
                 if (b_end > b_start) {
                     auto v_sum = hn::Zero(d);
                     for (size_t j = b_start; j < b_end; j += lanes) {
@@ -629,37 +691,32 @@ namespace zlp {
         std::fill(dynamic_ptr + dyn_start, dynamic_ptr + dyn_end, 0.0f);
         if (dynamic_delta_on_) {
             auto* HWY_RESTRICT delta_ptr = data.delta_response.data();
-            auto* HWY_RESTRICT band_ptr = dynamic_band_response_.data();
+            auto* HWY_RESTRICT band_ptr = engine.dynamic_band_response_.data();
             std::fill(delta_ptr + dyn_start, delta_ptr + dyn_end, 0.0f);
 
             // Keep every band's detector state and displayed curve updated, but
             // accumulate the audible difference only for delta-enabled bands.
             for (const auto band : data.dynamic_bands) {
+                auto& dynamic = engine.spec_dynamic_[band];
+                auto& response = engine.spec_response_[band];
+                auto& follower = engine.spec_follower_[band];
                 if (!dynamic_delta_[band]) {
                     if (dynamic_bypass_[band]) {
-                        spec_dynamic_[band].process<true, true>(side_ptr, dynamic_ptr,
-                                                                spec_response_[band], spec_follower_[band],
-                                                                band_avgs_[band]);
+                        dynamic.process<true, true>(side_ptr, dynamic_ptr, response, follower, band_avgs_[band]);
                     } else {
-                        spec_dynamic_[band].process<true, false>(side_ptr, dynamic_ptr,
-                                                                 spec_response_[band], spec_follower_[band],
-                                                                 band_avgs_[band]);
+                        dynamic.process<true, false>(side_ptr, dynamic_ptr, response, follower, band_avgs_[band]);
                     }
                     continue;
                 }
 
                 if (dynamic_bypass_[band]) {
-                    spec_dynamic_[band].process<false, true>(side_ptr, band_ptr,
-                                                             spec_response_[band], spec_follower_[band],
-                                                             band_avgs_[band]);
+                    dynamic.process<false, true>(side_ptr, band_ptr, response, follower, band_avgs_[band]);
                     continue;
                 }
-                spec_dynamic_[band].process<false, false>(side_ptr, band_ptr,
-                                                          spec_response_[band], spec_follower_[band],
-                                                          band_avgs_[band]);
+                dynamic.process<false, false>(side_ptr, band_ptr, response, follower, band_avgs_[band]);
 
-                const auto band_start = spec_response_[band].getDiffStartIdx();
-                const auto band_end = spec_response_[band].getDiffEndIdx();
+                const auto band_start = response.getDiffStartIdx();
+                const auto band_end = response.getDiffEndIdx();
                 for (size_t i = band_start; i < band_end; i += lanes) {
                     const auto v_band = hn::Load(d, band_ptr + i);
                     const auto v_dynamic = hn::Load(d, dynamic_ptr + i);
@@ -671,21 +728,19 @@ namespace zlp {
         } else {
             // process each dynamic band
             for (const auto band : data.dynamic_bands) {
+                auto& dynamic = engine.spec_dynamic_[band];
+                auto& response = engine.spec_response_[band];
+                auto& follower = engine.spec_follower_[band];
                 if (dynamic_bypass_[band]) {
-                    spec_dynamic_[band].process<true, true>(side_ptr, dynamic_ptr,
-                                                            spec_response_[band], spec_follower_[band], band_avgs_[band]);
+                    dynamic.process<true, true>(side_ptr, dynamic_ptr, response, follower, band_avgs_[band]);
                 } else {
-                    spec_dynamic_[band].process<true, false>(side_ptr, dynamic_ptr,
-                                                             spec_response_[band], spec_follower_[band], band_avgs_[band]);
+                    dynamic.process<true, false>(side_ptr, dynamic_ptr, response, follower, band_avgs_[band]);
                 }
             }
         }
 
         if (editor_on_) {
             auto& shared_buffer = shared_data.getWriter();
-            if (shared_buffer.delta.size() != num_bin_effective_) {
-                shared_buffer.delta.resize(num_bin_effective_);
-            }
             shared_buffer.dyn_start = dyn_start;
             shared_buffer.dyn_end = dyn_end;
             std::copy_n(dynamic_ptr + dyn_start, dyn_end - dyn_start, shared_buffer.delta.data() + dyn_start);
@@ -708,16 +763,15 @@ namespace zlp {
         }
     }
 
-    void Controller::applyMainResponse(const bool is_delta) {
+    void Controller::FFTEngine::applyMainResponse(const size_t mask, const bool is_delta) {
         static constexpr auto responses = []<size_t... Masks>(std::index_sequence<Masks...>) {
-            return std::array{&Controller::applyChannelResponses<Masks>...};
+            return std::array{&FFTEngine::applyChannelResponses<Masks>...};
         }(std::make_index_sequence<32>{});
-        const auto mask = is_delta ? delta_route_mask_ : active_route_mask_;
         (this->*responses[mask])(is_delta);
     }
 
     template <size_t channel_mask>
-    void Controller::applyChannelResponses(const bool is_delta) {
+    void Controller::FFTEngine::applyChannelResponses(const bool is_delta) {
         constexpr bool has_stereo = (channel_mask & 1) != 0;
         constexpr bool has_l = (channel_mask & 2) != 0;
         constexpr bool has_r = (channel_mask & 4) != 0;
@@ -938,7 +992,7 @@ namespace zlp {
     }
 
     template <Controller::FrameSource source>
-    void Controller::overlapAdd() {
+    void Controller::FFTEngine::overlapAdd() {
         constexpr bool dry = source == FrameSource::kDryInput;
         const auto* window = dry ? window_bypass_.data() : window2_.data();
         forEachFrameSegment(fft_size_, fft_pos_, [&](size_t fifo_offset, size_t frame_offset, size_t size) {
@@ -1057,23 +1111,21 @@ namespace zlp {
         }
     }
 
-    void Controller::prepareFFTPlans() {
-        const auto fft_medium_order = getMediumFFTOrder(sample_rate_);
-        fft_extreme_low_ = std::make_unique<zldsp::fft::RFFT<float>>(fft_medium_order - 3);
-        fft_very_low_ = std::make_unique<zldsp::fft::RFFT<float>>(fft_medium_order - 2);
-        fft_low_ = std::make_unique<zldsp::fft::RFFT<float>>(fft_medium_order - 1);
-        fft_medium_ = std::make_unique<zldsp::fft::RFFT<float>>(fft_medium_order);
-        fft_high_ = std::make_unique<zldsp::fft::RFFT<float>>(fft_medium_order + 1);
-        fft_very_high_ = std::make_unique<zldsp::fft::RFFT<float>>(fft_medium_order + 2);
-        fft_extreme_high_ = std::make_unique<zldsp::fft::RFFT<float>>(fft_medium_order + 3);
-    }
+    Controller::FFTEngine::FFTEngine(const size_t order, const double sample_rate) :
+        fft_(order) {
+        const size_t num_bin = num_bin_effective_ + 1;
+        attack_scaling_.resize(num_bin_effective_);
+        release_scaling_.resize(num_bin_effective_);
+        for (auto& input : fft_ins_) {
+            input.resize(fft_size_);
+        }
+        for (auto& tri_buf : tri_buffers_) {
+            for (auto& buf : tri_buf.getBuffer()) {
+                buf.delta.resize(num_bin_effective_);
+            }
+        }
 
-    void Controller::resizeWorkingSpace() {
-        fft_size_ = static_cast<size_t>(1) << fft_order_;
-        fft_hop_size_ = fft_size_ / 4;
-        num_bin_ = fft_size_ / 2 + 1;
-        num_bin_effective_ = fft_size_ / 2;
-        ws_.resize(num_bin_);
+        ws_.resize(num_bin);
         zldsp::filter::IdealBase<float>::calculateWs(ws_);
         ws_.resize(num_bin_effective_);
 
@@ -1095,17 +1147,15 @@ namespace zlp {
 
         for (auto& fifo : input_fifos_) {
             fifo.resize(fft_size_);
-            std::ranges::fill(fifo, 0.f);
         }
         for (auto& fifo : output_fifos_) {
             fifo.resize(fft_size_);
-            std::ranges::fill(fifo, 0.f);
         }
         for (auto& fifo : fft_out_reals_) {
-            fifo.resize(num_bin_);
+            fifo.resize(num_bin);
         }
         for (auto& fifo : fft_out_imags_) {
-            fifo.resize(num_bin_);
+            fifo.resize(num_bin);
         }
         dynamic_band_response_.resize(num_bin_effective_);
 
@@ -1113,7 +1163,7 @@ namespace zlp {
             response.prepare(fft_size_);
         }
         for (auto& follower : spec_follower_) {
-            follower.prepare(sample_rate_, fft_size_);
+            follower.prepare(sample_rate, fft_size_);
         }
         for (auto& dynamic : spec_dynamic_) {
             dynamic.prepare(fft_size_);
@@ -1122,62 +1172,45 @@ namespace zlp {
         spec_tilter_.prepare(fft_size_);
 
         for (auto& channel_data : channel_datas_) {
-            channel_data.bands.resize(kBandNum);
-            channel_data.dynamic_bands.resize(kBandNum);
+            channel_data.bands.reserve(kBandNum);
+            channel_data.dynamic_bands.reserve(kBandNum);
 
             channel_data.static_response.resize(num_bin_effective_);
-            channel_data.fft_side_abs_sqr.resize(num_bin_);
+            channel_data.fft_side_abs_sqr.resize(num_bin);
             channel_data.dynamic_response.resize(num_bin_effective_);
             channel_data.delta_response.resize(num_bin_effective_);
-            std::ranges::fill(channel_data.delta_response, 1.0f);
         }
     }
 
-    void Controller::updateFFTResolution() {
-        const auto fft_resolution = a_fft_resolution_.load(std::memory_order_relaxed);
-        switch (fft_resolution) {
-        case FFTResolution::kExtremeLow: {
-            fft_ = fft_extreme_low_.get();
-            break;
-        }
-        case FFTResolution::kVeryLow: {
-            fft_ = fft_very_low_.get();
-            break;
-        }
-        case FFTResolution::kLow: {
-            fft_ = fft_low_.get();
-            break;
-        }
-        case FFTResolution::kMedium: {
-            fft_ = fft_medium_.get();
-            break;
-        }
-        case FFTResolution::kHigh: {
-            fft_ = fft_high_.get();
-            break;
-        }
-        case FFTResolution::kVeryHigh: {
-            fft_ = fft_very_high_.get();
-            break;
-        }
-        case FFTResolution::kExtremeHigh: {
-            fft_ = fft_extreme_high_.get();
-            break;
-        }
-        }
-
-        fft_order_ = fft_->get_order();
-        resizeWorkingSpace();
-
+    void Controller::FFTEngine::reset() {
         fft_pos_ = 0;
         fft_count_ = 0;
+        for (auto& fifo : input_fifos_) {
+            std::ranges::fill(fifo, 0.f);
+        }
+        for (auto& fifo : output_fifos_) {
+            std::ranges::fill(fifo, 0.f);
+        }
+        for (auto& dynamic : spec_dynamic_) {
+            dynamic.reset();
+        }
+        // clear the curve without modifying the editor's read buffer
+        for (auto& buffer : tri_buffers_) {
+            auto& shared = buffer.getWriter();
+            shared.dyn_start = 0;
+            shared.dyn_end = 0;
+            buffer.publish();
+        }
+    }
 
-        latency_.store(static_cast<int>(fft_->get_size()), std::memory_order::seq_cst);
+    void Controller::activateFFT(FFTEngine& engine) {
+        c_active_fft_ = &engine;
+        engine.reset();
+        active_tri_buffers_.store(&engine.tri_buffers_, std::memory_order::release);
 
         std::ranges::fill(to_update_bases_, true);
         std::ranges::fill(to_update_channel_static_, true);
         std::ranges::fill(to_update_channel_smooth_bounds_, true);
-        to_update_.signal();
         to_update_filter_status_.signal();
         to_update_dynamic_status_.signal();
         to_update_lrms_.signal();
@@ -1213,7 +1246,7 @@ namespace zlp {
                 if (dynamic_on_[band]) {
                     to_update_channel_smooth_bounds_[lrms] = true;
                     if (reset || filter_status == FilterStatus::kOn) {
-                        spec_dynamic_[band].reset();
+                        c_active_fft_->spec_dynamic_[band].reset();
                     }
                 }
             }
@@ -1247,7 +1280,7 @@ namespace zlp {
             if (dynamic_on != dynamic_on_[band]) {
                 dynamic_on_[band] = dynamic_on;
                 if (dynamic_on) {
-                    spec_dynamic_[band].reset();
+                    c_active_fft_->spec_dynamic_[band].reset();
                 }
                 to_update_empty_targets_[band].signal();
                 const auto lrms = static_cast<size_t>(lrms_[band]);
@@ -1271,9 +1304,9 @@ namespace zlp {
         const auto smooth = static_cast<float>(std::pow(12.0, 0.02 * static_cast<double>(value) - 2.));
         const auto type = a_spec_smooth_type_.load(std::memory_order::relaxed);
         if (type == zldsp::filter::SpecSmoother<float>::SmoothMethod::kOCT) {
-            spec_smoother_.setSmooth(smooth, sample_rate_, type);
+            c_active_fft_->spec_smoother_.setSmooth(smooth, sample_rate_, type);
         } else {
-            spec_smoother_.setSmooth(smooth * 6.f, sample_rate_, type);
+            c_active_fft_->spec_smoother_.setSmooth(smooth * 6.f, sample_rate_, type);
         }
 
         std::ranges::fill(to_update_channel_smooth_bounds_, true);
@@ -1282,29 +1315,29 @@ namespace zlp {
 
     void Controller::updateSpecTilt() {
         const auto slope = a_spec_tilt_slope_.load(std::memory_order::relaxed);
-        spec_tilter_.setTiltSlope(sample_rate_, slope);
+        c_active_fft_->spec_tilter_.setTiltSlope(sample_rate_, slope);
     }
 
     void Controller::updateSpecFollowerCurves() {
+        auto& engine = *c_active_fft_;
         const auto attack_skew = a_spec_skew_attack_.load(std::memory_order::relaxed) * 0.02f;
         const auto release_skew = a_spec_skew_release_.load(std::memory_order::relaxed) * 0.02f;
-        const double bin_width = sample_rate_ / static_cast<double>(fft_size_);
+        const double bin_width = sample_rate_ / static_cast<double>(engine.fft_size_);
 
         if (!juce::exactlyEqual(applied_attack_skew_, attack_skew)) {
-            attack_scaling_.resize(num_bin_effective_);
-            zldsp::filter::SpecFollower<float>::fillScaling(bin_width, attack_skew, attack_scaling_);
+            zldsp::filter::SpecFollower<float>::fillScaling(bin_width, attack_skew, engine.attack_scaling_);
             applied_attack_skew_ = attack_skew;
             stale_attack_tables_.set();
         }
         if (!juce::exactlyEqual(applied_release_skew_, release_skew)) {
-            release_scaling_.resize(num_bin_effective_);
-            zldsp::filter::SpecFollower<float>::fillScaling(bin_width, release_skew, release_scaling_);
+            zldsp::filter::SpecFollower<float>::fillScaling(bin_width, release_skew, engine.release_scaling_);
             applied_release_skew_ = release_skew;
             stale_release_tables_.set();
         }
     }
 
     void Controller::updateSpecFollower() {
+        auto& engine = *c_active_fft_;
         if (!has_dynamic_bands_) {
             return;
         }
@@ -1319,12 +1352,12 @@ namespace zlp {
             const bool release_changed = to_update_spec_release_[band].check();
             if (attack_changed || stale_attack_tables_[band]) {
                 const auto attack = a_spec_attack_[band].load(std::memory_order::relaxed);
-                spec_follower_[band].updateAttack(attack, attack_scaling_);
+                engine.spec_follower_[band].updateAttack(attack, engine.attack_scaling_);
                 stale_attack_tables_.reset(band);
             }
             if (release_changed || stale_release_tables_[band]) {
                 const auto release = a_spec_release_[band].load(std::memory_order::relaxed);
-                spec_follower_[band].updateRelease(release, release_scaling_);
+                engine.spec_follower_[band].updateRelease(release, engine.release_scaling_);
                 stale_release_tables_.reset(band);
             }
         }
@@ -1344,12 +1377,13 @@ namespace zlp {
                     threshold = a_spec_threshold_rel_[band].load(std::memory_order::relaxed);
                 }
                 const auto knee = a_spec_knee_[band].load(std::memory_order::relaxed);
-                spec_dynamic_[band].updateTK(threshold, knee);
+                c_active_fft_->spec_dynamic_[band].updateTK(threshold, knee);
             }
         }
     }
 
     void Controller::updateSpecResponse() {
+        auto& engine = *c_active_fft_;
         bool channel_needs_update = false;
         for (const auto& band : on_bands_) {
             const auto empty_base_changed = to_update_empty_bases_[band].check();
@@ -1370,7 +1404,7 @@ namespace zlp {
                     if (c_solo_on_ && c_solo_idx_ == band) {
                         updateSoloFilter<false>(paras);
                     }
-                    spec_response_[band].updateBaseResponse(paras, ideal_, ws_);
+                    engine.spec_response_[band].updateBaseResponse(paras, ideal_, engine.ws_);
                     sgc_values_[band] = zldsp::filter::getGainCompensation(paras);
                     const auto lrms = static_cast<size_t>(lrms_[band]);
                     to_update_channel_static_[lrms] = true;
@@ -1378,7 +1412,7 @@ namespace zlp {
                 }
                 if (dynamic_on_[band]) {
                     paras.gain = static_cast<double>(empty_target_gains_[band].load(std::memory_order::relaxed));
-                    spec_response_[band].updateDiffResponse(paras, ideal_, ws_);
+                    engine.spec_response_[band].updateDiffResponse(paras, ideal_, engine.ws_);
                     const auto lrms = static_cast<size_t>(lrms_[band]);
                     to_update_channel_smooth_bounds_[lrms] = true;
                     channel_needs_update = true;
@@ -1397,7 +1431,8 @@ namespace zlp {
     }
 
     void Controller::updateLRMS() {
-        for (auto& data : channel_datas_) {
+        auto& engine = *c_active_fft_;
+        for (auto& data : engine.channel_datas_) {
             data.bands.clear();
             data.dynamic_bands.clear();
         }
@@ -1416,7 +1451,7 @@ namespace zlp {
             const auto lrms = c_main_mono_ ? FilterStereo::kStereo : a_lrms_[band].load(std::memory_order::relaxed);
             if (lrms != lrms_[band]) {
                 if (dynamic_on_[band]) {
-                    spec_dynamic_[band].reset();
+                    engine.spec_dynamic_[band].reset();
                 }
                 if (c_solo_on_ && c_solo_idx_ == band) {
                     solo_filter_.reset();
@@ -1430,29 +1465,31 @@ namespace zlp {
             if (filter_status_[band] != FilterStatus::kOn) {
                 continue;
             }
-            channel_datas_[static_cast<size_t>(lrms)].bands.emplace_back(band);
+            engine.channel_datas_[static_cast<size_t>(lrms)].bands.emplace_back(band);
             if (dynamic_on_[band]) {
-                channel_datas_[static_cast<size_t>(lrms)].dynamic_bands.emplace_back(band);
+                engine.channel_datas_[static_cast<size_t>(lrms)].dynamic_bands.emplace_back(band);
             }
         }
     }
 
     void Controller::updateChannelData() {
-        for (size_t chan = 0; chan < 5; ++chan) {
-            auto& data = channel_datas_[chan];
+        auto& engine = *c_active_fft_;
+        for (size_t chan = 0; chan < engine.channel_datas_.size(); ++chan) {
+            auto& data = engine.channel_datas_[chan];
             bool channel_changed = false;
             if (to_update_channel_static_[chan]) {
                 to_update_channel_static_[chan] = false;
                 channel_changed = true;
                 auto* HWY_RESTRICT static_ptr = data.static_response.data();
                 if (data.bands.empty()) {
-                    std::fill_n(static_ptr, num_bin_effective_, 1.0f);
+                    std::fill_n(static_ptr, engine.num_bin_effective_, 1.0f);
                 } else {
                     const auto v_half = hn::Set(d, 0.5f);
-                    for (size_t i = 0; i < num_bin_effective_; i += lanes) {
-                        auto v = hn::Load(d, spec_response_[data.bands[0]].getBaseResponse().data() + i);
+                    for (size_t i = 0; i < engine.num_bin_effective_; i += lanes) {
+                        auto v = hn::Load(d, engine.spec_response_[data.bands[0]].getBaseResponse().data() + i);
                         for (size_t b = 1; b < data.bands.size(); ++b) {
-                            const auto* HWY_RESTRICT base_ptr = spec_response_[data.bands[b]].getBaseResponse().data();
+                            const auto* HWY_RESTRICT base_ptr =
+                                engine.spec_response_[data.bands[b]].getBaseResponse().data();
                             v = hn::Add(v, hn::Load(d, base_ptr + i));
                         }
                         hn::Store(hn::Exp(d, hn::Mul(v, v_half)), d, static_ptr + i);
@@ -1466,11 +1503,11 @@ namespace zlp {
                     data.dynamic_start_idx = 0;
                     data.dynamic_end_idx = 0;
                 } else {
-                    size_t min_idx = num_bin_effective_;
+                    size_t min_idx = engine.num_bin_effective_;
                     size_t max_idx = 0;
                     for (const auto band : data.dynamic_bands) {
-                        const auto start_idx = spec_response_[band].getDiffStartIdx();
-                        const auto size = spec_response_[band].getDiffSize();
+                        const auto start_idx = engine.spec_response_[band].getDiffStartIdx();
+                        const auto size = engine.spec_response_[band].getDiffSize();
                         min_idx = std::min(min_idx, start_idx);
                         max_idx = std::max(max_idx, start_idx + size);
                     }
@@ -1484,13 +1521,13 @@ namespace zlp {
 
                     min_idx = min_idx / lanes * lanes;
                     max_idx = (max_idx + lanes - 1) / lanes * lanes;
-                    max_idx = std::min(max_idx, num_bin_effective_);
+                    max_idx = std::min(max_idx, engine.num_bin_effective_);
 
                     data.dynamic_start_idx = min_idx;
                     data.dynamic_end_idx = max_idx;
                     if (min_idx >= max_idx) {
                         // No dynamic frame will replace the last curve when target and base coincide.
-                        auto& buffer = tri_buffers_[chan];
+                        auto& buffer = engine.tri_buffers_[chan];
                         auto& shared = buffer.getWriter();
                         shared.dyn_start = 0;
                         shared.dyn_end = 0;
@@ -1499,12 +1536,13 @@ namespace zlp {
 
                     if (data.require_relative) {
                         min_idx = 0;
-                        max_idx = num_bin_effective_;
+                        max_idx = engine.num_bin_effective_;
                     }
                     if (max_idx > min_idx) {
-                        data.smooth_bounds = spec_smoother_.cacheRange(min_idx, max_idx - min_idx);
+                        data.smooth_bounds = engine.spec_smoother_.cacheRange(min_idx, max_idx - min_idx);
                         data.side_start_idx = data.smooth_bounds.pass1_start / lanes * lanes;
-                        data.side_end_idx = std::min((data.smooth_bounds.pass1_end + lanes - 1) / lanes * lanes, num_bin_effective_);
+                        const auto aligned_end = (data.smooth_bounds.pass1_end + lanes - 1) / lanes * lanes;
+                        data.side_end_idx = std::min(aligned_end, engine.num_bin_effective_);
                     } else {
                         data.smooth_bounds = {};
                         data.side_start_idx = 0;
@@ -1513,15 +1551,15 @@ namespace zlp {
                 }
             }
             if (channel_changed) {
-                std::copy_n(data.static_response.data(), num_bin_effective_, data.dynamic_response.data());
+                std::copy_n(data.static_response.data(), engine.num_bin_effective_, data.dynamic_response.data());
                 std::ranges::fill(data.delta_response, 1.0f);
             }
         }
 
         active_route_mask_ = 0;
         delta_route_mask_ = 0;
-        for (size_t route = 0; route < channel_datas_.size(); ++route) {
-            const auto& data = channel_datas_[route];
+        for (size_t route = 0; route < engine.channel_datas_.size(); ++route) {
+            const auto& data = engine.channel_datas_[route];
             const auto bit = size_t{1} << route;
             if (!data.bands.empty()) {
                 active_route_mask_ |= bit;
@@ -1533,15 +1571,15 @@ namespace zlp {
             }
         }
 
-        const bool dynamic_lr_on = !l_data_.dynamic_bands.empty() || !r_data_.dynamic_bands.empty();
-        const bool dynamic_ms_on = !m_data_.dynamic_bands.empty() || !s_data_.dynamic_bands.empty();
+        const bool dynamic_lr_on = !engine.l_data_.dynamic_bands.empty() || !engine.r_data_.dynamic_bands.empty();
+        const bool dynamic_ms_on = !engine.m_data_.dynamic_bands.empty() || !engine.s_data_.dynamic_bands.empty();
         if (dynamic_lr_on && dynamic_ms_on) {
             side_status_ = SideStatus::kLRMS;
         } else if (dynamic_lr_on) {
             side_status_ = SideStatus::kLR;
         } else if (dynamic_ms_on) {
             side_status_ = SideStatus::kMS;
-        } else if (!stereo_data_.dynamic_bands.empty()) {
+        } else if (!engine.stereo_data_.dynamic_bands.empty()) {
             side_status_ = SideStatus::kLR;
         } else {
             side_status_ = SideStatus::kNotRequired;
@@ -1555,8 +1593,33 @@ namespace zlp {
     }
 
     void Controller::handleAsyncUpdate() {
-        const auto latency = latency_.load(std::memory_order::seq_cst);
-        p_ref_.setLatencySamples(latency);
+        {
+            std::scoped_lock lock{fft_mutex_};
+            prepareRequestedFFTLocked();
+        }
+        publishLatency();
+    }
+
+    bool Controller::pullDynamicResponse(const size_t channel, const std::span<float> delta_db) {
+        // protect the editor's read buffer during sample rate changes
+        std::scoped_lock lock{fft_mutex_};
+        auto* const buffers = active_tri_buffers_.load(std::memory_order::acquire);
+        if (buffers == nullptr) {
+            return false;
+        }
+        auto& buffer = (*buffers)[channel];
+        buffer.pull();
+        const auto& shared = buffer.getReader();
+        if (shared.dyn_start >= shared.dyn_end || shared.delta.size() != delta_db.size()) {
+            return false;
+        }
+        static constexpr float kLogToDB = 8.685889638065037f;
+        std::ranges::fill(delta_db.first(shared.dyn_start), 0.f);
+        for (size_t i = shared.dyn_start; i < shared.dyn_end; ++i) {
+            delta_db[i] = shared.delta[i] * kLogToDB;
+        }
+        std::ranges::fill(delta_db.subspan(shared.dyn_end), 0.f);
+        return true;
     }
 
     void Controller::updateSGC() {
