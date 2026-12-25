@@ -294,10 +294,7 @@ namespace zlp {
             return displayed_gain_.load(std::memory_order::relaxed);
         }
 
-        void setEditorON(const bool editor_on) {
-            a_editor_on_.store(editor_on, std::memory_order::relaxed);
-            to_update_.signal();
-        }
+        void setEditorON(bool editor_on);
 
         void setSoloWholeIdx(const size_t idx) {
             a_solo_whole_idx_.store(idx, std::memory_order::relaxed);
@@ -414,13 +411,13 @@ namespace zlp {
 
         juce::AudioProcessor& p_ref_;
         zlchore::thread::Notifier to_update_{false};
-        // lazy FFT preparation (engines cached until the sample rate changes)
+        // lazy FFT and analyzer preparation (engines cached until the sample rate changes)
         static constexpr size_t kNumFFTResolutions = static_cast<size_t>(FFTResolution::kExtremeHigh) + 1;
         std::atomic<FFTResolution> a_fft_resolution_{FFTResolution::kMedium};
         std::atomic<bool> prepared_{false};
         double sample_rate_{0.0};
         size_t max_chunk_size_{0};
-        std::mutex fft_mutex_{};
+        std::mutex prepare_mutex_{};
         std::array<std::unique_ptr<FFTEngine>, kNumFFTResolutions> owned_fft_engines_{};
         // lock-free publication pointers read by the audio thread
         std::array<std::atomic<FFTEngine*>, kNumFFTResolutions> ready_fft_engines_{};
@@ -511,7 +508,9 @@ namespace zlp {
         bool c_main_mono_{false}, c_side_mono_{false};
         bool is_ext_side_{false};
 
-        zldsp::analyzer::AnalyzerSenderBase<float, 3> analyzer_sender_{};
+        static constexpr size_t kAnalyzerStreamNum = 3;
+        zldsp::analyzer::AnalyzerSenderBase<float, kAnalyzerStreamNum> analyzer_sender_{};
+        std::atomic<bool> analyzer_initialized_{false};
         std::array<std::vector<float>, 2> pre_analyzer_temp_;
         std::array<std::vector<float>, 2> side_analyzer_temp_;
         std::array<float*, 2> pre_analyzer_ptrs_{};
@@ -558,6 +557,8 @@ namespace zlp {
         zldsp::gain::Gain<float> solo_gain_dsp_{};
 
         FFTEngine* prepareRequestedFFTLocked();
+
+        void prepareAnalyzerLocked();
 
         void activateFFT(FFTEngine& engine);
 

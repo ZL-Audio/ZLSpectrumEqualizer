@@ -80,6 +80,27 @@ namespace zlp {
         cancelPendingUpdate();
     }
 
+    void Controller::setEditorON(const bool editor_on) {
+        // keep the first enable under prepare_mutex_ so a concurrent prepare() sees the request
+        std::unique_lock lock{prepare_mutex_, std::defer_lock};
+        if (editor_on && !analyzer_initialized_.load(std::memory_order::acquire)) {
+            lock.lock();
+            if (isPrepared() && !analyzer_initialized_.load(std::memory_order::relaxed)) {
+                prepareAnalyzerLocked();
+            }
+        }
+        a_editor_on_.store(editor_on, std::memory_order::release);
+        to_update_.signal();
+    }
+
+    void Controller::prepareAnalyzerLocked() {
+        analyzer_sender_.prepare(sample_rate_, max_chunk_size_, {2, 2, 2}, 0.1);
+        for (size_t stream = 0; stream < kAnalyzerStreamNum; ++stream) {
+            analyzer_sender_.setON(stream, true);
+        }
+        analyzer_initialized_.store(true, std::memory_order::release);
+    }
+
     bool Controller::updateLatency(const FFTEngine& engine) {
         const auto samples = static_cast<int>(engine.fft_size_);
         return latency_samples_.exchange(samples, std::memory_order::acq_rel) != samples;
@@ -119,7 +140,7 @@ namespace zlp {
 
     void Controller::preparePendingFFTForStoppedRestore() {
         {
-            std::scoped_lock lock{fft_mutex_};
+            std::scoped_lock lock{prepare_mutex_};
             const auto* engine = prepareRequestedFFTLocked();
             if (engine == nullptr) {
                 return;
@@ -133,7 +154,7 @@ namespace zlp {
     void Controller::prepare(const double sample_rate, const size_t max_num_samples) {
         if (!std::isfinite(sample_rate) || sample_rate <= 0.0) {
             {
-                std::scoped_lock lock{fft_mutex_};
+                std::scoped_lock lock{prepare_mutex_};
                 prepared_.store(false, std::memory_order::seq_cst);
                 cancelPendingUpdate();
                 c_active_fft_ = nullptr;
@@ -147,27 +168,23 @@ namespace zlp {
         on_bands_.reserve(kBandNum);
         ideal_.prepare(sample_rate);
 
-        max_chunk_size_ = std::max<size_t>(1, max_num_samples);
+        const auto max_chunk_size = std::max<size_t>(1, max_num_samples);
         for (size_t chan = 0; chan < 2; ++chan) {
-            pre_analyzer_temp_[chan].resize(max_chunk_size_);
-            side_analyzer_temp_[chan].resize(max_chunk_size_);
-            solo_buffers_[chan].resize(max_chunk_size_);
+            pre_analyzer_temp_[chan].resize(max_chunk_size);
+            side_analyzer_temp_[chan].resize(max_chunk_size);
+            solo_buffers_[chan].resize(max_chunk_size);
             solo_pointers_[chan] = solo_buffers_[chan].data();
         }
-        analyzer_sender_.prepare(sample_rate, max_chunk_size_, {2, 2, 2}, 0.1);
-        analyzer_sender_.setON(0, true);
-        analyzer_sender_.setON(1, true);
-        analyzer_sender_.setON(2, true);
 
-        solo_filter_.prepare(sample_rate, 2, max_chunk_size_);
-        solo_gain_dsp_.prepare(sample_rate, max_chunk_size_, 0.5);
+        solo_filter_.prepare(sample_rate, 2, max_chunk_size);
+        solo_gain_dsp_.prepare(sample_rate, max_chunk_size, 0.5);
         updateSoloFilter<true>(getEffectiveFilterParameters(emptys_[c_solo_idx_], sample_rate));
 
         loudness_matcher_.prepare(sample_rate, 2);
         output_gain_dsp_.prepare(sample_rate, 2, 0.05);
 
         {
-            std::scoped_lock lock{fft_mutex_};
+            std::scoped_lock lock{prepare_mutex_};
             if (std::not_equal_to<double>{}(sample_rate_, sample_rate)) {
                 sample_rate_ = sample_rate;
                 c_active_fft_ = nullptr;
@@ -178,6 +195,11 @@ namespace zlp {
                 for (auto& owned : owned_fft_engines_) {
                     owned.reset();
                 }
+            }
+            max_chunk_size_ = max_chunk_size;
+            if (analyzer_initialized_.load(std::memory_order::relaxed)
+                || a_editor_on_.load(std::memory_order::acquire)) {
+                prepareAnalyzerLocked();
             }
             // enable async updates before reading the request to avoid missing a concurrent change
             prepared_.store(true, std::memory_order::seq_cst);
@@ -292,7 +314,7 @@ namespace zlp {
                                                           std::memory_order_release, std::memory_order_relaxed);
         }
         loudness_matcher_on_ = match_state != LoudnessMatchState::kOff;
-        editor_on_ = a_editor_on_.load(std::memory_order::relaxed);
+        editor_on_ = a_editor_on_.load(std::memory_order::acquire);
         if (!editor_on_) {
             displayed_gain_.store(1.0, std::memory_order::relaxed);
         }
@@ -1612,7 +1634,7 @@ namespace zlp {
 
     void Controller::handleAsyncUpdate() {
         {
-            std::scoped_lock lock{fft_mutex_};
+            std::scoped_lock lock{prepare_mutex_};
             prepareRequestedFFTLocked();
         }
         publishLatency();
@@ -1620,7 +1642,7 @@ namespace zlp {
 
     bool Controller::pullDynamicResponse(const size_t channel, const std::span<float> delta_db) {
         // protect the editor's read buffer during sample rate changes
-        std::scoped_lock lock{fft_mutex_};
+        std::scoped_lock lock{prepare_mutex_};
         auto* const buffers = active_tri_buffers_.load(std::memory_order::acquire);
         if (buffers == nullptr) {
             return false;
