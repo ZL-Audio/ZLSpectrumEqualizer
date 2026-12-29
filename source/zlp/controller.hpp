@@ -67,6 +67,12 @@ namespace zlp {
 
         void preparePendingFFTForStoppedRestore();
 
+        /**
+         * apply pending parameter and routing changes before processing a host block
+         * @param main_mono whether the main input is mono
+         * @param side_mono whether the selected sidechain input is mono
+         * @param external_side whether the sidechain uses the auxiliary bus
+         */
         void prepareBuffer(bool main_mono, bool side_mono, bool external_side);
 
         void process(const std::array<float*, 4>& buffer, size_t num_samples, bool is_bypass);
@@ -565,6 +571,11 @@ namespace zlp {
         bool updateLatency(const FFTEngine& engine);
 
         void publishLatency();
+
+        /** @return whether the detector or analyzer needs external sidechain samples */
+        [[nodiscard]] bool capturesExternalSide() const noexcept {
+            return is_ext_side_ && (side_status_ != SideStatus::kNotRequired || editor_on_);
+        }
 
         void exchangeFifoSamples(const std::array<float*, 4>& buffer, size_t offset, size_t chunk);
 

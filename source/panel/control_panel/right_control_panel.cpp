@@ -8,6 +8,7 @@
 // You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #include "right_control_panel.hpp"
+#include "../helper/value_format.hpp"
 #include "BinaryData.h"
 
 namespace zlpanel {
@@ -50,24 +51,13 @@ namespace zlpanel {
 
         addAndMakeVisible(mode_box_);
 
-        for (auto* s : {&th_slider_abs_, &th_slider_band_, &th_slider_rel_, &knee_slider_}) {
-            if (base_.gui.getValueStyle() == zlgui::ValueStyle::kNormal) {
-                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {2, 2, 1, 0, 1, 0}});
-            } else {
-                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {1, 1, 0, 0, 1, 0}});
-            }
+        for (auto* s : {&th_slider_abs_, &th_slider_band_, &th_slider_rel_}) {
             addChildComponent(s);
         }
-        knee_slider_.setVisible(true);
-
-        for (auto* s : {&attack_slider_, &release_slider_}) {
-            if (base_.gui.getValueStyle() == zlgui::ValueStyle::kNormal) {
-                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {2, 2, 1, 0, 1, 0}});
-            } else {
-                s->setValueToText(zlgui::ValueToText{zlgui::ValueToText::KiloMode::k10K, {2, 1, 0, 0, 1, 0}});
-            }
-            addAndMakeVisible(s);
-        }
+        addAndMakeVisible(knee_slider_);
+        addAndMakeVisible(attack_slider_);
+        addAndMakeVisible(release_slider_);
+        lookAndFeelChanged();
     }
 
     RightControlPanel::~RightControlPanel() {
@@ -79,6 +69,16 @@ namespace zlpanel {
         const auto padding = getPaddingSize(font_size);
 
         return 3 * padding + 2 * (padding / 2) + 2 * slider_width;
+    }
+
+    void RightControlPanel::lookAndFeelChanged() {
+        const auto style = base_.gui.getValueStyle();
+        value_format::kAbsoluteThreshold.applyTo(th_slider_abs_, style);
+        value_format::kBandThreshold.applyTo(th_slider_band_, style);
+        value_format::kRelativeThreshold.applyTo(th_slider_rel_, style);
+        value_format::kKneeWidth.applyTo(knee_slider_, style);
+        value_format::kAttack.applyTo(attack_slider_, style);
+        value_format::kRelease.applyTo(release_slider_, style);
     }
 
     void RightControlPanel::resized() {

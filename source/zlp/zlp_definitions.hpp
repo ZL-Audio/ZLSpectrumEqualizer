@@ -9,12 +9,23 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <memory>
+#include <utility>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "../dsp/filter/helpers.hpp"
+#include "../juce_helper/parameter.hpp"
 
 namespace zlp {
-    inline constexpr int kVersionHint = 1;
+    using zljuce::BoolParameters;
+    using zljuce::ChoiceParameters;
+    using zljuce::FloatParameters;
+    using zljuce::kVersionHint;
 
 #ifdef ZL_EQ_BAND_NUM
     inline constexpr size_t kBandNum = ZL_EQ_BAND_NUM;
@@ -137,95 +148,6 @@ namespace zlp {
         result_range.interval = x_interval;
         return result_range;
     }
-
-    // float
-    template <class T>
-    class FloatParameters {
-    public:
-        static std::unique_ptr<juce::AudioParameterFloat> get(const bool automate = true) {
-            auto attributes = juce::AudioParameterFloatAttributes().withAutomatable(automate).withLabel(T::kName);
-            return std::make_unique<juce::AudioParameterFloat>(juce::ParameterID(T::kID, kVersionHint),
-                                                               T::kName, T::kRange, T::kDefaultV, attributes);
-        }
-
-        static std::unique_ptr<juce::AudioParameterFloat> get(const std::string& suffix) {
-            auto attributes = juce::AudioParameterFloatAttributes().withAutomatable(true).withLabel(T::kName);
-            return std::make_unique<juce::AudioParameterFloat>(juce::ParameterID(T::kID + suffix, kVersionHint),
-                                                               T::kName + suffix, T::kRange, T::kDefaultV, attributes);
-        }
-
-        static std::unique_ptr<juce::AudioParameterFloat> get(const std::string& suffix, const bool meta,
-                                                              const bool automate) {
-            auto attributes = juce::AudioParameterFloatAttributes(
-                ).withAutomatable(automate).withLabel(T::kName).withMeta(meta);
-            return std::make_unique<juce::AudioParameterFloat>(juce::ParameterID(T::kID + suffix, kVersionHint),
-                                                               T::kName + suffix, T::kRange, T::kDefaultV, attributes);
-        }
-
-        inline static float convertTo01(const float x) {
-            return T::kRange.convertTo0to1(x);
-        }
-    };
-
-    // bool
-    template <class T>
-    class BoolParameters {
-    public:
-        static std::unique_ptr<juce::AudioParameterBool> get(const bool automate = true) {
-            auto attributes = juce::AudioParameterBoolAttributes().withAutomatable(automate).withLabel(T::kName);
-            return std::make_unique<juce::AudioParameterBool>(juce::ParameterID(T::kID, kVersionHint),
-                                                              T::kName, T::kDefaultV, attributes);
-        }
-
-        static std::unique_ptr<juce::AudioParameterBool> get(const std::string& suffix) {
-            auto attributes = juce::AudioParameterBoolAttributes().withAutomatable(true).withLabel(T::kName);
-            return std::make_unique<juce::AudioParameterBool>(juce::ParameterID(T::kID + suffix, kVersionHint),
-                                                              T::kName + suffix, T::kDefaultV, attributes);
-        }
-
-        static std::unique_ptr<juce::AudioParameterBool> get(const std::string& suffix, const bool meta,
-                                                             const bool automate) {
-            auto attributes = juce::AudioParameterBoolAttributes(
-                ).withAutomatable(automate).withLabel(T::kName).withMeta(meta);
-            return std::make_unique<juce::AudioParameterBool>(juce::ParameterID(T::kID + suffix, kVersionHint),
-                                                              T::kName + suffix, T::kDefaultV, attributes);
-        }
-
-        inline static float convertTo01(const bool x) {
-            return x ? 1.f : 0.f;
-        }
-    };
-
-    // choice
-    template <class T>
-    class ChoiceParameters {
-    public:
-        static std::unique_ptr<juce::AudioParameterChoice> get(const bool automate = true) {
-            auto attributes = juce::AudioParameterChoiceAttributes().withAutomatable(automate).withLabel(T::kName);
-            return std::make_unique<juce::AudioParameterChoice>(juce::ParameterID(T::kID, kVersionHint),
-                                                                T::kName, T::kChoices, T::kDefaultI, attributes);
-        }
-
-        static std::unique_ptr<juce::AudioParameterChoice> get(const std::string& suffix) {
-            auto attributes = juce::AudioParameterChoiceAttributes().withAutomatable(true).withLabel(T::kName);
-            return std::make_unique<juce::AudioParameterChoice>(juce::ParameterID(T::kID + suffix, kVersionHint),
-                                                                T::kName + suffix, T::kChoices, T::kDefaultI,
-                                                                attributes);
-        }
-
-        static std::unique_ptr<juce::AudioParameterChoice> get(const std::string& suffix, const bool meta,
-                                                               const bool automate) {
-            auto attributes = juce::AudioParameterChoiceAttributes(
-                ).withAutomatable(automate).withLabel(T::kName).withMeta(meta);
-            return std::make_unique<juce::AudioParameterChoice>(juce::ParameterID(T::kID + suffix, kVersionHint),
-                                                                T::kName + suffix, T::kChoices, T::kDefaultI,
-                                                                attributes);
-        }
-
-        inline static float convertTo01(const int x) {
-            return static_cast<float>(x) / static_cast<float>(T::kChoices.size() - 1);
-        }
-    };
 
     class PSpecResolution : public ChoiceParameters<PSpecResolution> {
     public:
@@ -351,6 +273,7 @@ namespace zlp {
 
     class PFilterType : public ChoiceParameters<PFilterType> {
     public:
+        static constexpr bool kIsMeta = true;
         static constexpr auto kID = "filter_type";
         static constexpr auto kName = "Filter Type";
         inline static const auto kChoices = juce::StringArray{
@@ -392,27 +315,15 @@ namespace zlp {
             "6 dB/oct", "12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct", "72 dB/oct", "96 dB/oct"
         };
         static constexpr int kDefaultI = 1;
-        static constexpr std::array<size_t, 8> kOrderArray{1, 2, 4, 6, 8, 12, 16};
+        static constexpr std::array<size_t, 7> kOrderArray{1, 2, 4, 6, 8, 12, 16};
 
-        static size_t convertToIdx(const size_t order) {
-            switch (order) {
-            case 1:
-                return 0;
-            case 2:
-                return 1;
-            case 4:
-                return 2;
-            case 6:
-                return 3;
-            case 8:
-                return 4;
-            case 12:
-                return 5;
-            case 16:
-                return 6;
-            default:
-                return 0;
+        static constexpr size_t convertToIdx(const size_t order) {
+            for (size_t i = 0; i < kOrderArray.size(); ++i) {
+                if (kOrderArray[i] == order) {
+                    return i;
+                }
             }
+            return 0;
         }
     };
 
@@ -426,6 +337,7 @@ namespace zlp {
 
     class PFreq : public FloatParameters<PFreq> {
     public:
+        static constexpr bool kIsMeta = true;
         static constexpr auto kID = "freq";
         static constexpr auto kName = "Freq";
         inline static const auto kRange = getLogMidRange(10.f, 160000.f, 1000.f, 0.1f);
@@ -450,6 +362,7 @@ namespace zlp {
 
     class PQ : public FloatParameters<PQ> {
     public:
+        static constexpr bool kIsMeta = true;
         static constexpr auto kID = "q";
         static constexpr auto kName = "Q";
         inline static const auto kRange = getLogMidRange(0.025f, 25.f, 0.707f, 0.001f);
@@ -550,36 +463,46 @@ namespace zlp {
         static constexpr auto kDefaultV = 500.f;
     };
 
-    inline juce::AudioProcessorValueTreeState::ParameterLayout getParameterLayout() {
-        juce::AudioProcessorValueTreeState::ParameterLayout layout;
-        layout.add(PExtSide::get(), PBypass::get(), PSpecResolution::get(), PSpecSmooth::get(),
-                   PSpecSmoothType::get(), PSpecTilt::get(), PSpecSkewAttack::get(), PSpecSkewRelease::get(),
-                   PSpecGate::get(),
-                   POutputGain::get(), PGainScale::get(),
-                   PStaticGain::get(), POutputStereo::get());
-        for (size_t i = 0; i < kBandNum; ++i) {
-            const auto suffix = std::to_string(i);
-            layout.add(PFilterStatus::get(suffix),
-                       PFilterType::get(suffix, true, true),
-                       POrder::get(suffix), PLRMode::get(suffix),
-                       PFreq::get(suffix, true, true),
-                       PGain::get(suffix), PTargetGain::get(suffix),
-                       PQ::get(suffix, true, true),
-                       PDynamicON::get(suffix), PDynamicBypass::get(suffix),
-                       PDynamicDelta::get(suffix), PDynamicMode::get(suffix),
-                       PThresholdAbs::get(suffix), PThresholdBand::get(suffix), PThresholdRel::get(suffix),
-                       PKneeW::get(suffix), PAttack::get(suffix), PRelease::get(suffix));
+    namespace detail {
+        using Group = juce::AudioProcessorParameterGroup;
+
+        template <class... Parameters>
+        inline auto makeGlobalGroup() {
+            return std::make_unique<Group>("global", "Global", " / ",
+                                           zljuce::globalParameter<Parameters>()...);
         }
-        for (size_t i = 0; i < kBandNum; ++i) {
-            const auto suffix = std::to_string(i);
-            layout.add(PPassScaleON::get(suffix), PPassScaleV::get(suffix));
+
+        template <class... Parameters>
+        inline auto makeBandGroup(const size_t index) {
+            const zljuce::IndexedParameters<kBandNum> parameters{index};
+            const auto suffix = juce::String(index);
+            return std::make_unique<Group>("band" + suffix, "Band " + suffix, " / ",
+                                           parameters.make<Parameters>()...);
         }
-        return layout;
     }
 
-    inline void updateParaNotifyHost(juce::RangedAudioParameter* para, const float value) {
-        para->beginChangeGesture();
-        para->setValueNotifyingHost(value);
-        para->endChangeGesture();
+    /** build the host parameter groups in the order used by existing sessions */
+    inline juce::AudioProcessorValueTreeState::ParameterLayout getParameterLayout() {
+        juce::AudioProcessorValueTreeState::ParameterLayout layout;
+        layout.add(detail::makeGlobalGroup<
+            PExtSide, PBypass, PSpecResolution, PSpecSmooth, PSpecSmoothType,
+            PSpecTilt, PSpecSkewAttack, PSpecSkewRelease, PSpecGate,
+            POutputGain, PGainScale, PStaticGain, POutputStereo>());
+
+        for (size_t i = 0; i < kBandNum; ++i) {
+            layout.add(detail::makeBandGroup<
+                PFilterStatus, PFilterType, POrder, PLRMode, PFreq, PGain, PTargetGain, PQ,
+                PDynamicON, PDynamicBypass, PDynamicDelta, PDynamicMode,
+                PThresholdAbs, PThresholdBand, PThresholdRel, PKneeW, PAttack, PRelease>(i));
+        }
+
+        // keep pass scales last to preserve automation indices
+        auto pass_scale = std::make_unique<detail::Group>("pass_scale", "Pass Scale", " / ");
+        for (size_t i = 0; i < kBandNum; ++i) {
+            const zljuce::IndexedParameters<kBandNum> parameters{i};
+            pass_scale->addChild(parameters.make<PPassScaleON>(), parameters.make<PPassScaleV>());
+        }
+        layout.add(std::move(pass_scale));
+        return layout;
     }
 }

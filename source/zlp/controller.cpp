@@ -221,6 +221,7 @@ namespace zlp {
         if (!to_update_.check() && !main_changed && !side_changed) {
             return;
         }
+        const bool was_capturing_side = capturesExternalSide();
         const auto slot = static_cast<size_t>(a_fft_resolution_.load(std::memory_order::relaxed));
         auto* const next = ready_fft_engines_[slot].load(std::memory_order::acquire);
         if (next == nullptr) {
@@ -240,10 +241,6 @@ namespace zlp {
         if (side_changed) {
             c_side_mono_ = side_mono;
             is_ext_side_ = external_side;
-            // The previous auxiliary signal must not feed a new detector.
-            for (size_t chan = 2; chan < c_active_fft_->input_fifos_.size(); ++chan) {
-                std::ranges::fill(c_active_fft_->input_fifos_[chan], 0.f);
-            }
             for (const auto band : on_bands_) {
                 if (dynamic_on_[band]) {
                     c_active_fft_->spec_dynamic_[band].reset();
@@ -315,6 +312,12 @@ namespace zlp {
         }
         loudness_matcher_on_ = match_state != LoudnessMatchState::kOff;
         editor_on_ = a_editor_on_.load(std::memory_order::acquire);
+        // discard stale samples after a routing change or a gap in capture
+        if (side_changed || (!was_capturing_side && capturesExternalSide())) {
+            for (size_t chan = kSideChainInput; chan < c_active_fft_->input_fifos_.size(); ++chan) {
+                std::ranges::fill(c_active_fft_->input_fifos_[chan], 0.f);
+            }
+        }
         if (!editor_on_) {
             displayed_gain_.store(1.0, std::memory_order::relaxed);
         }
@@ -397,7 +400,7 @@ namespace zlp {
                 std::fill_n(engine.output_fifos_[chan].data(), chunk2, 0.0f);
             }
         }
-        if ((side_status_ != SideStatus::kNotRequired || editor_on_) && is_ext_side_) {
+        if (capturesExternalSide()) {
             for (size_t chan = 2; chan < 4; ++chan) {
                 if (buffer[chan] != nullptr) {
                     std::copy_n(buffer[chan] + offset, chunk1,

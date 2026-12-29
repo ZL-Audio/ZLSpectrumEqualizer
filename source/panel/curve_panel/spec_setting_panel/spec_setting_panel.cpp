@@ -8,6 +8,7 @@
 // You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #include "spec_setting_panel.hpp"
+#include "../../helper/value_format.hpp"
 
 namespace zlpanel {
     SpecSettingPanel::SpecSettingPanel(PluginProcessor& p, zlgui::UIState& base,
@@ -56,6 +57,7 @@ namespace zlpanel {
         }
 
         setBufferedToImage(true);
+        lookAndFeelChanged();
     }
 
     int SpecSettingPanel::getIdealWidth() const {
@@ -72,6 +74,14 @@ namespace zlpanel {
         const auto button_height = getButtonSize(font_size);
 
         return padding + button_height;
+    }
+
+    void SpecSettingPanel::lookAndFeelChanged() {
+        const auto style = base_.gui.getValueStyle();
+        value_format::kSpecTilt.applyTo(tilt_slider_, style);
+        value_format::kSpecSkew.applyTo(attack_skew_slider_, style);
+        value_format::kSpecSkew.applyTo(release_skew_slider_, style);
+        value_format::kSpecGate.applyTo(gate_slider_, style);
     }
 
     void SpecSettingPanel::resized() {

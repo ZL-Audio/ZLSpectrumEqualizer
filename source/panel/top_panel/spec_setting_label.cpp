@@ -8,6 +8,7 @@
 // You should have received a copy of the GNU Affero General Public License along with ZLSpectrumEqualizer. If not, see <https://www.gnu.org/licenses/>.
 
 #include "spec_setting_label.hpp"
+#include "../helper/value_format.hpp"
 #include <BinaryData.h>
 
 namespace zlpanel {
@@ -49,9 +50,14 @@ namespace zlpanel {
 
         setComponentsAlpha(.5f);
         setInterceptsMouseClicks(false, true);
+        lookAndFeelChanged();
     }
 
     SpecSettingLabel::~SpecSettingLabel() {
+    }
+
+    void SpecSettingLabel::lookAndFeelChanged() {
+        value_format::kSpecSmooth.applyTo(smooth_slider_, base_.gui.getValueStyle());
     }
 
     void SpecSettingLabel::resized() {

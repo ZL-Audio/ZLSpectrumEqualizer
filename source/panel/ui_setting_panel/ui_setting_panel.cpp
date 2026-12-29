@@ -120,9 +120,11 @@ namespace zlpanel {
         background_.setBounds(getLocalBounds());
         background_.setSurfaceBounds({tab_bar_.getBounds(), view_port_.getBounds()});
 
-        const auto parent_width = getParentComponent() != nullptr ? getParentComponent()->getWidth() : getWidth();
-        other_panel_.setParentWidth(parent_width);
         changeDisplayPanel();
+    }
+
+    void UISettingPanel::parentSizeChanged() {
+        other_panel_.setParentWidth(getParentWidth());
     }
 
     void UISettingPanel::loadSetting() {

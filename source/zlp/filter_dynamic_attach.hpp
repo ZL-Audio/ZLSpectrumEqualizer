@@ -10,7 +10,6 @@
 #pragma once
 
 #include "controller.hpp"
-#include "juce_helper/para_updater.hpp"
 
 namespace zlp {
     class FilterDynamicAttach final : private juce::AudioProcessorValueTreeState::Listener {

@@ -33,6 +33,7 @@ namespace zlpanel {
 
         void resized() override;
 
+        /** update the static font size range for the editor width in pixels */
         void setParentWidth(int width);
 
     private:
@@ -66,7 +67,6 @@ namespace zlpanel {
         zlgui::slider::CompactLinearSlider<true, true, true> curve_db2_slider_;
         juce::Label window_size_fix_label_;
         zlgui::combobox::CompactCombobox window_size_fix_box_;
-        int parent_width_{0};
 
         void comboBoxChanged(juce::ComboBox* comboBoxThatHasChanged) override;
     };

@@ -78,6 +78,9 @@ namespace zlpanel {
 
         void lookAndFeelChanged() override;
 
+        /** track editor width even when the settings panel stays the same size */
+        void parentSizeChanged() override;
+
         void visibilityChanged() override;
     };
 }
