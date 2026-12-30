@@ -34,17 +34,10 @@ namespace zlpanel {
         p_ref_.parameters_.addParameterListener(zlp::PGainScale::kID, this);
         p_ref_.parameters_.addParameterListener(zlp::PSpecResolution::kID, this);
 
-        xs_.resize(kNumPoints);
-        ws_.resize(kNumPoints);
-        for (size_t i = 0; i < zlp::kBandNum; ++i) {
-            base_mags_[i].resize(kNumPoints);
-            target_mags_[i].resize(kNumPoints);
-            dynamic_mags_[i].resize(kNumPoints);
-        }
-        for (size_t i = 0; i < 5; ++i) {
-            sum_mags_[i].resize(kNumPoints);
-            on_lr_indices_[i].reserve(zlp::kBandNum);
-            interpolated_deltas_[i].resize(kNumPoints);
+        base_mags_.resize(zlp::kBandNum);
+        target_mags_.resize(zlp::kBandNum);
+        for (auto& indices : on_lr_indices_) {
+            indices.reserve(zlp::kBandNum);
         }
         addAndMakeVisible(single_panel_);
         addAndMakeVisible(sum_panel_);
@@ -269,8 +262,8 @@ namespace zlpanel {
                                   points_[band][4].load(std::memory_order::relaxed),
                                   points_[band][1].load(std::memory_order::relaxed),
                                   points_[band][2].load(std::memory_order::relaxed),
-                                  ideal_[band].getParas().filter_type == zldsp::filter::kAllPass,
-                                  ideal_[band].getParas().order == 1);
+                                  ideal_[band].getFilterType() == zldsp::filter::kAllPass,
+                                  ideal_[band].getOrder() == 1);
                 to_update_base_y_flags_[band] = false;
                 to_update_target_y_flags_[band] = false;
                 if (threadShouldExit()) {
@@ -278,27 +271,7 @@ namespace zlpanel {
                 }
             }
             for (size_t lr = 0; lr < 5; ++lr) {
-                bool channel_has_dynamic = false;
-                for (const auto band : on_lr_indices_[lr]) {
-                    if (c_dynamic_ons_[band]) {
-                        channel_has_dynamic = true;
-                        break;
-                    }
-                }
-                const bool valid_size = channel_has_dynamic
-                    && p_ref_.getController().pullDynamicResponse(lr, delta_dsp_);
-                if (valid_size) {
-                    makima_->prepare();
-                    makima_->eval(ws_.data(), interpolated_deltas_[lr].data(), kNumPoints);
-                    std::fill(interpolated_deltas_[lr].begin() + first_beyond_nyquist_idx_,
-                              interpolated_deltas_[lr].end(), 0.f);
-                }
-
-                const bool should_update_sum = to_update_lr_flags_[lr] || channel_has_dynamic;
-                sum_panel_.run(lr, should_update_sum, is_lr_not_off_flags_[lr],
-                               on_lr_indices_[lr], xs_, c_k_, c_b_, dynamic_mags_,
-                               valid_size ? std::span<const float>(interpolated_deltas_[lr]) : std::span<const float>{});
-                to_update_lr_flags_[lr] = false;
+                updateSum(lr);
                 if (threadShouldExit()) {
                     break;
                 }
@@ -398,9 +371,6 @@ namespace zlpanel {
                     c_dynamic_ons_[band] = dynamic_on;
                     to_update_target_y_flags_[band] = dynamic_on;
                     to_update_lr_flags_[static_cast<size_t>(c_lr_modes_[band])] = true;
-                    if (!dynamic_on) {
-                        dynamic_mags_[band] = base_mags_[band];
-                    }
                 }
             }
         }
@@ -410,21 +380,20 @@ namespace zlpanel {
             for (auto& indices : on_lr_indices_) {
                 indices.clear();
             }
-            std::fill(is_lr_not_off_flags_.begin(), is_lr_not_off_flags_.end(), false);
+            lr_filter_status_.fill(zlp::FilterStatus::kOff);
             for (size_t band = 0; band < zlp::kBandNum; ++band) {
                 const auto lr_mode = main_mono
                     ? static_cast<int>(zlp::FilterStereo::kStereo)
                     : lr_modes_[band].load(std::memory_order::relaxed);
+                const auto lr = static_cast<size_t>(lr_mode);
                 if (lr_mode != c_lr_modes_[band]) {
                     to_update_lr_flags_[static_cast<size_t>(c_lr_modes_[band])] = true;
-                    to_update_lr_flags_[static_cast<size_t>(lr_mode)] = true;
+                    to_update_lr_flags_[lr] = true;
                     c_lr_modes_[band] = lr_mode;
                 }
-                if (c_filter_status_[band] != zlp::FilterStatus::kOff) {
-                    if (c_filter_status_[band] == zlp::FilterStatus::kOn) {
-                        on_lr_indices_[static_cast<size_t>(lr_mode)].emplace_back(band);
-                    }
-                    is_lr_not_off_flags_[static_cast<size_t>(lr_mode)] = true;
+                lr_filter_status_[lr] = std::max(lr_filter_status_[lr], c_filter_status_[band]);
+                if (c_filter_status_[band] == zlp::FilterStatus::kOn) {
+                    on_lr_indices_[lr].emplace_back(band);
                 }
             }
             message_to_update_panels_.signal();
@@ -444,13 +413,13 @@ namespace zlpanel {
                 f.prepare(sample_rate);
             }
             const auto max_log_value = std::log(fft_max_ * 0.1) / static_cast<double>(kFFTSizeOverWidth);
-            const auto interval_log_value = max_log_value / static_cast<double>(kNumPoints - 1);
+            const auto interval_log_value = max_log_value / static_cast<double>(kResponsePoints - 1);
             const auto freq_scale = 20.0 * std::numbers::pi / sample_rate;
-            for (size_t i = 0; i < kNumPoints; ++i) {
+            for (size_t i = 0; i < kResponsePoints; ++i) {
                 ws_[i] = static_cast<float>(std::exp(interval_log_value * static_cast<double>(i)) * freq_scale);
             }
-            first_beyond_nyquist_idx_ =
-                std::upper_bound(ws_.cbegin(), ws_.cend(), std::numbers::pi_v<float>) - ws_.cbegin();
+            first_beyond_nyquist_idx_ = static_cast<size_t>(
+                std::upper_bound(ws_.cbegin(), ws_.cend(), std::numbers::pi_v<float>) - ws_.cbegin());
             std::fill(to_update_base_y_flags_.begin(), to_update_base_y_flags_.end(), true);
         }
         if ((sr_changed || fft_res_changed || ws_dsp_.empty()) && c_sample_rate_ > 20.0) {
@@ -476,8 +445,8 @@ namespace zlpanel {
             if (c_width_ < 1.f || c_height_ < 1.f) {
                 return;
             }
-            const auto interval_x_value = c_width_ / static_cast<float>(kNumPoints - 1);
-            for (size_t i = 0; i < kNumPoints; ++i) {
+            const auto interval_x_value = c_width_ / static_cast<float>(kResponsePoints - 1);
+            for (size_t i = 0; i < kResponsePoints; ++i) {
                 xs_[i] = static_cast<float>(i) * interval_x_value;
             }
             c_eq_max_db_idx_ = -1.f;
@@ -494,17 +463,18 @@ namespace zlpanel {
             c_k_ = (h1 - h2) / z;
             c_b_ = h1;
             std::fill(to_update_base_y_flags_.begin(), to_update_base_y_flags_.end(), true);
+            to_update_lr_flags_.fill(true);
         }
-        // update db update flags
+        // mark affected curves and base sums
         for (size_t band = 0; band < zlp::kBandNum; ++band) {
             const auto empty_changed = to_update_empty_flags_[band].check();
             const auto target_gain_changed = to_update_target_gain_flags_[band].check();
             to_update_base_y_flags_[band] = to_update_base_y_flags_[band] || empty_changed;
             to_update_target_y_flags_[band] = c_dynamic_ons_[band] &&
                 (to_update_target_y_flags_[band] || to_update_base_y_flags_[band] || target_gain_changed);
-            const auto lr = c_lr_modes_[band];
-            to_update_lr_flags_[static_cast<size_t>(lr)] = to_update_lr_flags_[static_cast<size_t>(lr)]
-                || to_update_base_y_flags_[band] || c_dynamic_ons_[band];
+            if (to_update_base_y_flags_[band] && c_filter_status_[band] == zlp::FilterStatus::kOn) {
+                to_update_lr_flags_[static_cast<size_t>(c_lr_modes_[band])] = true;
+            }
         }
     }
 
@@ -525,7 +495,6 @@ namespace zlpanel {
                     ideal_[band].forceUpdate(para);
                     ideal_[band].updateMagnitudeSquare(ws_, base_mags_[band]);
                     zldsp::vector::sqr_mag_to_db(base_mags_[band].data(), base_mags_[band].size());
-                    dynamic_mags_[band] = base_mags_[band];
                     const auto center_w = para.freq * (2.0 * std::numbers::pi / c_sample_rate_);
                     const float center_square_magnitude = zldsp::chore::squareGainToDecibels(
                         ideal_[band].getCenterMagnitudeSquare(static_cast<float>(center_w)));
@@ -560,11 +529,36 @@ namespace zlpanel {
                     message_to_update_target_dragger_.signal();
                     message_to_update_draggers_total_.signal();
                 }
-            } else {
+            } else if (to_update_base_y_flags_[band]) {
                 points_[band][4].store(-10000.f, std::memory_order::relaxed);
             }
         }
         return true;
+    }
+
+    void ResponsePanel::updateSum(const size_t lr) {
+        auto& base_db = base_sum_dbs_[lr];
+        if (to_update_lr_flags_[lr]) {
+            base_db.fill(0.f);
+            lr_has_dynamic_[lr] = false;
+            for (const auto band : on_lr_indices_[lr]) {
+                zldsp::vector::add(base_db.data(), base_mags_[band].data(), kResponsePoints);
+                lr_has_dynamic_[lr] = lr_has_dynamic_[lr] || c_dynamic_ons_[band];
+            }
+            to_update_lr_flags_[lr] = false;
+        } else if (!lr_has_dynamic_[lr]) {
+            return;
+        }
+
+        const auto has_delta = lr_has_dynamic_[lr] && p_ref_.getController().pullDynamicResponse(lr, delta_dsp_);
+        if (has_delta) {
+            const auto n = first_beyond_nyquist_idx_;
+            makima_->prepare();
+            makima_->eval(ws_.data(), sum_db_.data(), n);
+            zldsp::vector::add(sum_db_.data(), base_db.data(), n);
+            std::copy_n(base_db.data() + n, kResponsePoints - n, sum_db_.data() + n);
+        }
+        sum_panel_.run(lr, lr_filter_status_[lr], xs_, c_k_, c_b_, has_delta ? sum_db_ : base_db);
     }
 
     float ResponsePanel::getButtonMag(const zldsp::filter::FilterParameters& para) {

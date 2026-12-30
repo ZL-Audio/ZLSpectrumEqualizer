@@ -42,6 +42,7 @@ namespace zlpanel {
 
         void setMainMono(bool mono);
 
+        /** publish changed band and sum paths when the curve panel wakes the response thread */
         void run() override;
 
         bool getDraggedBandValues(const juce::Component* component, double& frequency, float& gain);
@@ -58,8 +59,6 @@ namespace zlpanel {
             zlp::PDynamicON::kID,
             zlp::PTargetGain::kID
         };
-
-        static constexpr size_t kNumPoints = 400;
 
         PluginProcessor& p_ref_;
         zlgui::UIState& base_;
@@ -92,17 +91,15 @@ namespace zlpanel {
         double c_sample_rate_{0.}, c_slider_max_{0.};
         double fft_max_{0.};
 
-        std::vector<float> ws_;
-        std::vector<float> xs_;
-        std::vector<float>::difference_type first_beyond_nyquist_idx_{
-            static_cast<std::vector<float>::difference_type>(kNumPoints)};
+        std::array<float, kResponsePoints> ws_{};
+        std::array<float, kResponsePoints> xs_{};
+        size_t first_beyond_nyquist_idx_{kResponsePoints};
 
         std::array<zldsp::filter::Ideal<float, zlp::Controller::kFilterSize>, zlp::kBandNum> ideal_{};
 
-        std::array<zldsp::vector::aligned_vector<float>, zlp::kBandNum> base_mags_;
-        std::array<zldsp::vector::aligned_vector<float>, zlp::kBandNum> target_mags_;
-        std::array<zldsp::vector::aligned_vector<float>, zlp::kBandNum> dynamic_mags_;
-        std::array<zldsp::vector::aligned_vector<float>, 5> sum_mags_;
+        zldsp::vector::aligned_vector<ResponseCurve> base_mags_;
+        zldsp::vector::aligned_vector<ResponseCurve> target_mags_;
+        std::array<ResponseCurve, 5> base_sum_dbs_{};
 
         std::array<zldsp::filter::Empty, zlp::kBandNum> empty_{};
         std::array<std::atomic<bool>, zlp::kBandNum> pass_scale_ons_{};
@@ -126,7 +123,8 @@ namespace zlpanel {
         zlchore::thread::Notifier to_update_lr_modes_{};
         std::array<std::vector<size_t>, 5> on_lr_indices_{};
         std::array<bool, 5> to_update_lr_flags_{};
-        std::array<bool, 5> is_lr_not_off_flags_{};
+        std::array<zlp::FilterStatus, 5> lr_filter_status_{};
+        std::array<bool, 5> lr_has_dynamic_{};
 
         std::array<bool, zlp::kBandNum> to_update_base_y_flags_{};
         std::array<bool, zlp::kBandNum> to_update_target_y_flags_{};
@@ -134,7 +132,7 @@ namespace zlpanel {
         zldsp::vector::aligned_vector<float> ws_dsp_{};
         zldsp::vector::aligned_vector<float> delta_dsp_{};
         zlchore::thread::Notifier to_update_fft_resolution_{false};
-        std::array<zldsp::vector::aligned_vector<float>, 5> interpolated_deltas_{};
+        ResponseCurve sum_db_{};
         std::unique_ptr<zldsp::interpolation::SeqMakima<float>> makima_;
 
         // center x, left x, right x, center y, base button y, target button y
@@ -144,9 +142,23 @@ namespace zlpanel {
 
         bool isDynamicActive(size_t band) const;
 
+        /**
+         * apply pending parameter changes and mark affected curves for recalculation
+         * @param update_dynamic_ons whether to refresh the dynamic state of each band
+         */
         void updateCurveParas(bool update_dynamic_ons);
 
+        /**
+         * refresh changed base and target responses and dragger positions
+         * @return false if the response thread was asked to stop
+         */
         bool updateCurveMags();
+
+        /**
+         * add the current spectral adjustment to the cached base response of all active bands
+         * @param lr channel group index
+         */
+        void updateSum(size_t lr);
 
         static float getButtonMag(const zldsp::filter::FilterParameters& para);
 

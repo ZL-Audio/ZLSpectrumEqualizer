@@ -16,7 +16,6 @@ namespace zlpanel {
         p_ref_(p), base_(base),
         not_off_indices_(not_off_indices) {
         juce::ignoreUnused(p_ref_);
-        temp_db_.resize(kNumPoints);
         setInterceptsMouseClicks(false, false);
     }
 
@@ -93,9 +92,8 @@ namespace zlpanel {
     void SinglePanel::run(const size_t band,
                           const zlp::FilterStatus filter_status,
                           const bool to_update_base, const bool to_update_target,
-                          std::span<float> xs, const float k, const float b,
-                          zldsp::vector::aligned_vector<float>& base_mag,
-                          zldsp::vector::aligned_vector<float>& target_mag,
+                          const std::span<const float> xs, const float k, const float b,
+                          const ResponseCurve& base_mag, const ResponseCurve& target_mag,
                           const float center_x, const float center_mag, const float button_mag,
                           const float base_left_x, const float base_right_x,
                           const bool is_all_pass, const bool is_first_order) {
@@ -127,7 +125,7 @@ namespace zlpanel {
                 } else {
                     // draw base path
                     PathMinimizer<1> minimizer{next_base_path};
-                    minimizer.drawPath<true, false>(xs, std::span(temp_db_));
+                    minimizer.drawPath(xs, temp_db_);
                     // draw base fill
                     next_base_fill = next_base_path;
                     next_base_fill.lineTo(xs.back(), center_y);
@@ -150,11 +148,11 @@ namespace zlpanel {
                 } else {
                     zldsp::vector::fma(temp_db_.data(), base_mag.data(), k, b, temp_db_.size());
                     PathMinimizer<1> base_minimizer{next_target_fill};
-                    base_minimizer.drawPath<true, false>(xs, std::span(temp_db_));
+                    base_minimizer.drawPath(xs, temp_db_);
                 }
                 zldsp::vector::fma(temp_db_.data(), target_mag.data(), k, b, temp_db_.size());
                 PathMinimizer<1> minimizer{next_target_fill};
-                minimizer.drawPath<false, true>(xs, std::span(temp_db_));
+                minimizer.drawPath<false, true>(xs, temp_db_);
                 next_target_fill.closeSubPath();
             }
         }
